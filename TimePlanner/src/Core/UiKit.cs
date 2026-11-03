@@ -58,6 +58,7 @@ namespace TimePlanner.Core
             {
                 down = true;
                 b.CaptureMouse();
+                e.Handled = true;
             };
             b.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
             {

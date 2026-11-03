@@ -59,6 +59,20 @@ namespace TimePlanner.App
             Icon = AppIcon.WpfIcon();
             // 小项目也是普通事项，行上补一句它属于哪个项目
             TaskRow.ProjectLabel = delegate(TaskItem t) { return ProjectLabelOf(t); };
+            // 勾了「与他人共同完成」的任务，行上多一枚「共同」标
+            TaskRow.CoopFlag = delegate(TaskItem t) { return NetSync.IsShared(t.Id); };
+            // 任务行上那枚「共同」按钮：点一下就在共用 / 只留本机之间切换
+            TaskRow.CoopToggle = delegate(TaskItem t)
+            {
+                NetSync.SetShared(t.Id, !NetSync.IsShared(t.Id));
+                AnimatedRefresh();
+            };
+            TaskRow.PriorityChanged = delegate(TaskItem t, int level)
+            {
+                t.Priority = level;
+                Store.Update(t);
+                AnimatedRefresh();
+            };
             WindowChrome.SetWindowChrome(this, Chrome());
 
             Build();

@@ -24,6 +24,7 @@ namespace TimePlanner.Widget
         DateTime day = DateTime.Today;
 
         Border card;
+        Grid resizeHost;
         Grid rootHost;
         Canvas fx;
         MenuSkin.MenuRow miDesktop, miTopmost, miNormal, miToday;
@@ -48,6 +49,7 @@ namespace TimePlanner.Widget
         bool placed;
         string appliedAccent;
         public bool RenderMode;
+        NbaWindow nbaWindow;
 
         bool resizing;
         int resizeEdge;
@@ -69,6 +71,8 @@ namespace TimePlanner.Widget
             showDone = store.Settings.WidgetShowDone;
             // 小项目也是普通事项，行上补一句它属于哪个项目
             TaskRow.ProjectLabel = delegate(TaskItem t) { return ProjectLabelOf(t); };
+            // 勾了「与他人共同完成」的任务，行上多一枚「共同」标
+            TaskRow.CoopFlag = delegate(TaskItem t) { return NetSync.IsShared(t.Id); };
             appliedAccent = store.Settings.Accent;
 
             rootHost = new Grid();
@@ -142,6 +146,7 @@ namespace TimePlanner.Widget
             host.Margin = new Thickness(14);
             host.Children.Add(card);
             AddResizeHandles(host);
+            resizeHost = host;
             rootHost.Children.Clear();
             rootHost.Children.Add(host);
             rootHost.Children.Add(fx);
@@ -238,28 +243,70 @@ namespace TimePlanner.Widget
             Border back = SmallIcon("calendar", delegate() { day = DateTime.Today; Refresh(); }, "回到今天");
             back.Margin = new Thickness(2, 0, 2, 0);
             right.Children.Add(back);
+            right.Children.Add(NbaIcon());
             right.Children.Add(SmallIcon("right", delegate() { day = day.AddDays(1); Refresh(); }, "后一天"));
             right.Children.Add(SmallIcon("close", delegate() { HideWidget(); }, "隐藏插件"));
             Grid.SetColumn(right, 1);
             g.Children.Add(right);
 
+            g.Cursor = Cursors.SizeAll;
             g.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
+                if (IsInside(e.OriginalSource as DependencyObject, right)) return;
                 if (e.ClickCount >= 2) { OpenMain(); return; }
-                if (e.ClickCount == 1 && e.ButtonState == MouseButtonState.Pressed)
+                if (e.ButtonState == MouseButtonState.Pressed)
                 {
                     try { DragMove(); }
                     catch (Exception) { }
                     SavePosition();
+                    e.Handled = true;
                 }
             };
-            g.Cursor = Cursors.SizeAll;
             Ui.Tip(g, "拖动这里可以移动插件，双击打开主程序；拖动边缘可以缩放");
 
             Border wrap = new Border();
             wrap.Child = g;
             wrap.Margin = new Thickness(0, 0, 0, 10);
             return wrap;
+        }
+
+        bool IsInside(DependencyObject source, DependencyObject parent)
+        {
+            while (source != null)
+            {
+                if (source == parent) return true;
+                source = VisualTreeHelper.GetParent(source);
+            }
+            return false;
+        }
+
+        Border NbaIcon()
+        {
+            Border b = Ui.Round(8, Theme.Transparent);
+            b.Width = 34;
+            b.Height = 26;
+            b.Child = Ui.Txt("NBA", 9.5, Theme.B(Theme.TextMuted), true);
+            ((TextBlock)b.Child).HorizontalAlignment = HorizontalAlignment.Center;
+            ((TextBlock)b.Child).VerticalAlignment = VerticalAlignment.Center;
+            Ui.Click(b, delegate() { ShowNba(); }, Theme.B(Theme.PanelHi), Theme.Transparent);
+            Ui.Tip(b, "NBA 比赛");
+            return b;
+        }
+
+        void ShowNba()
+        {
+            if (nbaWindow != null && nbaWindow.IsVisible)
+            {
+                nbaWindow.Close();
+                return;
+            }
+            nbaWindow = new NbaWindow();
+            nbaWindow.Owner = this;
+            nbaWindow.WindowStartupLocation = WindowStartupLocation.Manual;
+            nbaWindow.Left = Left + Width + 8;
+            nbaWindow.Top = Top;
+            nbaWindow.Closed += delegate(object s, EventArgs e) { nbaWindow = null; };
+            nbaWindow.Show();
         }
 
         Border SmallIcon(string icon, Action onClick, string tip)
@@ -398,6 +445,8 @@ namespace TimePlanner.Widget
             b.Margin = margin;
             b.Cursor = cursor;
             b.Tag = edge;
+            Panel.SetZIndex(b, 100);
+            b.IsHitTestVisible = true;
             b.MouseLeftButtonDown += BeginResize;
             b.MouseMove += OnResizeMove;
             b.MouseLeftButtonUp += EndResize;
@@ -408,6 +457,7 @@ namespace TimePlanner.Widget
         {
             Border b = sender as Border;
             if (b == null || RenderMode || resizing) return;
+            e.Handled = true;
             resizeEdge = (int)b.Tag;
             resizing = true;
             b.CaptureMouse();
@@ -429,7 +479,6 @@ namespace TimePlanner.Widget
             Width = startW;
             Height = startH;
             ApplyCardSizing();
-            e.Handled = true;
         }
 
         void OnResizeMove(object sender, MouseEventArgs e)
@@ -613,7 +662,7 @@ namespace TimePlanner.Widget
                 TaskItem t = list[i];
                 sb.Append(t.Id).Append(':').Append(t.Done ? '1' : '0').Append(':').Append(t.Priority).Append(':')
                   .Append(t.Sort).Append(':').Append(t.Date.Date.Ticks).Append(':').Append(t.Title).Append(':').Append(t.Tag)
-                  .Append(':').Append(t.ProjectId).Append(';');
+                  .Append(':').Append(t.ProjectId).Append(':').Append(NetSync.IsShared(t.Id) ? '1' : '0').Append(';');
             }
             // 分了份的项目也进签名：在插件上点掉 1 份之后，份数那一行得跟着重画
             List<ProjectNode> projs = ProjectTree.All(store.Data);
@@ -916,8 +965,9 @@ namespace TimePlanner.Widget
             mode = st.WidgetMode;
             scale = st.WidgetScale;
             Opacity = st.WidgetOpacity;
-            ScaleTransform old = card.LayoutTransform as ScaleTransform;
-            if (old == null || old.ScaleX != scale) card.LayoutTransform = new ScaleTransform(scale, scale);
+            ScaleTransform old = resizeHost == null ? null : resizeHost.LayoutTransform as ScaleTransform;
+            if (resizeHost != null && (old == null || old.ScaleX != scale))
+                resizeHost.LayoutTransform = new ScaleTransform(scale, scale);
             if (!resizing) ApplyWindowSize();
             if (modeChanged || !placed) EnsureLayer();
         }
@@ -1031,7 +1081,12 @@ namespace TimePlanner.Widget
                     }
                 }
                 string exe = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TimePlanner.exe");
-                if (System.IO.File.Exists(exe)) Process.Start(exe);
+                if (System.IO.File.Exists(exe))
+                {
+                    ProcessStartInfo psi = new ProcessStartInfo(exe, "--show");
+                    psi.WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory;
+                    Process.Start(psi);
+                }
             }
             catch (Exception) { }
         }

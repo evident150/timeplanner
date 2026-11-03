@@ -1131,13 +1131,17 @@ namespace TimePlanner.App
 
         void EditTask(TaskItem task)
         {
-            EditDialog dlg = new EditDialog(task.Clone(), Store.Settings.WeekStartMonday);
+            bool wasShared = NetSync.IsShared(task.Id);
+            EditDialog dlg = new EditDialog(task.Clone(), Store.Settings.WeekStartMonday, wasShared);
             dlg.Owner = this;
             dlg.WindowStartupLocation = WindowStartupLocation.CenterOwner;
             bool? ok = dlg.ShowDialog();
             if (ok != true) return;
             if (dlg.DeleteRequested) { Store.Delete(task.Id); return; }
+            // 先记「共不共用」，再写数据：写盘会通知桌面插件重画，那时它已经读得到新的名单了。
+            NetSync.SetShared(dlg.Result.Id, dlg.Coop);
             Store.Update(dlg.Result);
+            if (wasShared != dlg.Coop) AnimatedRefresh();
         }
     }
 }

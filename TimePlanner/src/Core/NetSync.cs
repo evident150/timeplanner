@@ -71,6 +71,7 @@ namespace TimePlanner.Core
         public List<CloudTask> PushTasks = new List<CloudTask>();
         public List<CloudProject> PushProjects = new List<CloudProject>();
         public List<string> GoneTasks = new List<string>();
+        public List<string> UnshareTasks = new List<string>();
         public List<string> GoneProjects = new List<string>();
         public Dictionary<string, string> TaskHash = new Dictionary<string, string>();
         public Dictionary<string, string> ProjectHash = new Dictionary<string, string>();
@@ -130,6 +131,112 @@ namespace TimePlanner.Core
             SaveLedger();
         }
 
+        // ---------------- 共用名单：哪些任务要「与他人共同完成」 ----------------
+        //
+        // 只有勾了「与他人共同完成」的任务才会上云、才会跟对方对账；没勾的一律留在本机。
+        // 故意单独存一份文件、不进 data.json：data.json 是经典版 / 特别版共用的，
+        // 往里加字段会被另一条线的旧版本在保存时抹掉。
+
+        [DataContract]
+        public class ShareSet
+        {
+            [DataMember(Name = "ids")] public Dictionary<string, string> Ids;
+            /// <summary>已经取消共用、但还没通知到云端的任务 id（下次同步补一条 shared=false）。</summary>
+            [DataMember(Name = "off")] public Dictionary<string, string> Off;
+        }
+
+        static ShareSet _share;
+        static DateTime _shareStamp;
+
+        public static string SharePath { get { return Path.Combine(NetCloud.CloudDir, "share.json"); } }
+
+        /// <summary>
+        /// 名单文件按时间戳缓存：主程序里勾一下，桌面插件那边马上也能看见那枚「共同」标
+        /// （两个进程各读各的这份文件）。
+        /// </summary>
+        static ShareSet ShareList()
+        {
+            bool exists = false;
+            DateTime stamp = DateTime.MinValue;
+            try { exists = File.Exists(SharePath); if (exists) stamp = File.GetLastWriteTimeUtc(SharePath); }
+            catch (Exception) { }
+            if (_share != null && stamp == _shareStamp) return _share;
+
+            _shareStamp = stamp;
+            _share = null;
+            try { if (exists) _share = NetCloud.Json<ShareSet>(File.ReadAllText(SharePath, Encoding.UTF8)); }
+            catch (Exception) { _share = null; }
+            if (_share == null) _share = new ShareSet();
+            if (_share.Ids == null) _share.Ids = new Dictionary<string, string>();
+            if (_share.Off == null) _share.Off = new Dictionary<string, string>();
+            if (!exists) SeedShareFromLedger();          // 升级上来的第一次
+            return _share;
+        }
+
+        /// <summary>
+        /// 老版本把整份任务都推上云了。这版起只有名单里的才推 —— 不把老账本里那些补进名单，
+        /// 它们虽然不会被删，但从今往后就不再同步了（用户会以为同步坏了）。所以第一次直接照单全收。
+        /// </summary>
+        static void SeedShareFromLedger()
+        {
+            try
+            {
+                CloudLedger L = Ledger;
+                foreach (KeyValuePair<string, CloudRec> kv in L.Tasks) _share.Ids[kv.Key] = "旧账本";
+                SaveShare();
+                if (L.Tasks.Count > 0)
+                    Diagnostics.Log("云端", "共用名单升级：" + L.Tasks.Count + " 条老任务继续共用");
+            }
+            catch (Exception ex) { Diagnostics.Log("云端", "共用名单升级失败：" + ex.Message); }
+        }
+
+        static void SaveShare()
+        {
+            try
+            {
+                File.WriteAllText(SharePath, NetCloud.Json(_share), new UTF8Encoding(false));
+                _shareStamp = File.GetLastWriteTimeUtc(SharePath);
+            }
+            catch (Exception ex) { Diagnostics.Log("云端", "共用名单存不下来：" + ex.Message); }
+        }
+
+        /// <summary>这条任务是不是「与他人共同完成」（勾了才上云）。</summary>
+        public static bool IsShared(string id)
+        {
+            if (id == null || id.Length == 0) return false;
+            return ShareList().Ids.ContainsKey(id);
+        }
+
+        public static void SetShared(string id, bool on)
+        {
+            if (id == null || id.Length == 0) return;
+            ShareSet s = ShareList();
+            if (on)
+            {
+                bool wasOff = s.Off.Remove(id);
+                if (s.Ids.ContainsKey(id) && !wasOff) return;
+                s.Ids[id] = DateTime.Now.ToString("s");
+                // 重新勾上：哪怕内容一个字没改，也得推一次，把云端的 shared 翻回 true。
+                // 把账本里的指纹抹掉，Prepare 就会认为「这条变过」，按 rec.Rev+1 推上去。
+                CloudRec rec;
+                if (Ledger.Tasks.TryGetValue(id, out rec)) { rec.H = null; SaveLedger(); }
+            }
+            else
+            {
+                if (!s.Ids.Remove(id)) return;
+                // 只从本地名单里删还不够：云端那条还在，下一次对账又会把它加回来。
+                // 记下来，下次同步 PATCH 成 shared=false，网页端也就看不到它了。
+                s.Off[id] = DateTime.Now.ToString("s");
+            }
+            SaveShare();
+        }
+
+        static bool HasTask(AppData d, string id)
+        {
+            for (int i = 0; i < d.Tasks.Count; i++) if (d.Tasks[i].Id == id) return true;
+            return false;
+        }
+
         // ---------------- 指纹 ----------------
 
         public static string HashTask(TaskItem t)
@@ -187,10 +294,14 @@ namespace TimePlanner.Core
             AppData d = store.Data;
             string ws = NetCloud.CurrentWorkspace();
             string me = NetCloud.Session == null ? null : NetCloud.Session.Uid;
+            // 上次取消共用还没通知到云端的，这次补上。
+            foreach (KeyValuePair<string, string> kv in ShareList().Off) job.UnshareTasks.Add(kv.Key);
 
             for (int i = 0; i < d.Tasks.Count; i++)
             {
                 TaskItem t = d.Tasks[i];
+                // 只推勾了「与他人共同完成」的任务；没勾的一律留在本机，绝不悄悄传上去。
+                if (!IsShared(t.Id)) continue;
                 string h = HashTask(t);
                 job.TaskHash[t.Id] = h;
                 CloudRec rec;
@@ -200,8 +311,12 @@ namespace TimePlanner.Core
                 row.Rev = (have ? rec.Rev : 0) + 1;
                 job.PushTasks.Add(row);
             }
+            // 本地真删掉的任务 = 云端那份也删。只是「取消勾选」的不算：它还留在本机，
+            // 对方的副本也还留着 —— 别因为自己不再共用，就把人家那份也抹了。
+            Dictionary<string, bool> alive = new Dictionary<string, bool>();
+            for (int i = 0; i < d.Tasks.Count; i++) alive[d.Tasks[i].Id] = true;
             foreach (KeyValuePair<string, CloudRec> kv in L.Tasks)
-                if (!job.TaskHash.ContainsKey(kv.Key)) job.GoneTasks.Add(kv.Key);   // 本地没了 = 被删了
+                if (!alive.ContainsKey(kv.Key)) job.GoneTasks.Add(kv.Key);
 
             for (int i = 0; i < d.Projects.Count; i++)
             {
@@ -230,6 +345,7 @@ namespace TimePlanner.Core
             {
                 NetCloud.UpsertTasks(job.PushTasks);
                 NetCloud.SoftDelete("tasks", job.GoneTasks);
+                NetCloud.SetTasksShared(job.UnshareTasks, false);
                 NetCloud.UpsertProjects(job.PushProjects);
                 NetCloud.SoftDelete("projects", job.GoneProjects);
                 job.Pushed = job.PushTasks.Count + job.PushProjects.Count;
@@ -246,6 +362,8 @@ namespace TimePlanner.Core
         public static MergeReport Finish(Store store, SyncJob job)
         {
             CloudLedger L = Ledger;
+            ShareSet shares = ShareList();
+            bool shareDirty = false;
 
             for (int i = 0; i < job.PushTasks.Count; i++)
             {
@@ -259,7 +377,12 @@ namespace TimePlanner.Core
             {
                 L.Tasks.Remove(job.GoneTasks[i]);
                 L.Tomb[job.GoneTasks[i]] = DateTime.Now.ToString("s");
+                if (shares.Ids.Remove(job.GoneTasks[i])) shareDirty = true;      // 删了就没必要占名单
+                if (shares.Off.Remove(job.GoneTasks[i])) shareDirty = true;
             }
+            if (job.Way != SyncWay.Download)
+                for (int i = 0; i < job.UnshareTasks.Count; i++)
+                    if (shares.Off.Remove(job.UnshareTasks[i])) shareDirty = true;
             for (int i = 0; i < job.PushProjects.Count; i++)
             {
                 CloudRec rec = new CloudRec();
@@ -275,6 +398,7 @@ namespace TimePlanner.Core
 
             if (job.Way == SyncWay.Upload)
             {
+                if (shareDirty) SaveShare();
                 SaveLedger();
                 NetCloud.TouchLastSync();
                 return job.Report;
@@ -287,12 +411,35 @@ namespace TimePlanner.Core
                 throw new CloudException("云端这份工作区是空的，本地却有 " + local.Tasks.Count + " 条任务。"
                     + "先别下载 —— 确认一下是不是进错了工作区（云端地址填错也会这样）。");
 
+            // 云端标了「不共用」的：从本机名单里摘掉；本地那条任务不动（对方可能还要留着自己看）。
+            // 本机刚取消、还没送到云端的，也先挡在门外，别让下一次对账又把它收回来。
+            List<CloudTask> pull = new List<CloudTask>();
+            for (int i = 0; i < job.RemoteTasks.Count; i++)
+            {
+                CloudTask row = job.RemoteTasks[i];
+                bool unshared = row.Shared.HasValue && !row.Shared.Value;
+                if (unshared && shares.Ids.Remove(row.Id)) shareDirty = true;
+                if (unshared || shares.Off.ContainsKey(row.Id)) continue;
+                pull.Add(row);
+            }
+
             MergeHolder hold = new MergeHolder();
             store.Mutate(delegate(AppData d)
             {
-                hold.Report = NetMerge.Apply(d, job.RemoteTasks, job.RemoteProjects, L);
+                hold.Report = NetMerge.Apply(d, pull, job.RemoteProjects, L);
             });
             job.Report = hold.Report;
+            // 从云端收下来的任务，本来就是「共用」的：记进名单，下次我这边改了才推得回去。
+            for (int i = 0; i < pull.Count; i++)
+            {
+                CloudTask row = pull[i];
+                if (!string.IsNullOrEmpty(row.DeletedAt)) continue;
+                if (shares.Ids.ContainsKey(row.Id)) continue;
+                if (!HasTask(store.Data, row.Id)) continue;
+                shares.Ids[row.Id] = "云";
+                shareDirty = true;
+            }
+            if (shareDirty) SaveShare();
             SaveLedger();
             NetCloud.TouchLastSync();
             return job.Report;
@@ -332,6 +479,7 @@ namespace TimePlanner.Core
             r.Tag = t.Tag;
             r.Sort = t.Sort;
             r.ProjectId = t.ProjectId;
+            r.Shared = true;
             r.CreatedBy = me;
             // 谁勾完的：账本里记着就沿用（可能是别人的功劳）；没记过又已经是完成态，那就是我勾的。
             if (!t.Done) r.CompletedBy = null;
@@ -375,6 +523,9 @@ namespace TimePlanner.Core
             for (int i = 0; i < tasks.Count; i++)
             {
                 CloudTask row = tasks[i];
+
+                // 已经取消共用的：云端还留着它，但这边当没看见 —— 不新增、不覆盖、也不删本地。
+                if (row.Shared.HasValue && !row.Shared.Value) continue;
 
                 if (!string.IsNullOrEmpty(row.DeletedAt))
                 {

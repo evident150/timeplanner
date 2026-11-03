@@ -206,12 +206,21 @@ namespace TimePlanner.Core
         public Action<TaskItem> DeferRequested;
         public Action<TaskItem> DoubleClickRequested;
         public Action<TaskRow, TaskItem> DragRequested;
+        /// <summary>任务行上那枚「共同」按钮：点一下切换要不要跟别人一起做（跟 CoopFlag 一样全局挂一次）。</summary>
+        public static Action<TaskItem> CoopToggle;
+        public static Action<TaskItem, int> PriorityChanged;
 
         /// <summary>
         /// 小项目在行上补一句归属（「毕业设计 / 开题」）。主程序和桌面插件各自挂上自己的数据源；
         /// 没挂或者这条不是项目的事项，就什么都不显示。
         /// </summary>
         public static Func<TaskItem, string> ProjectLabel;
+
+        /// <summary>
+        /// 这条任务是不是「与他人共同完成」（勾了才会上云）。主程序和桌面插件各自挂上自己的数据源；
+        /// 没挂就不显示那枚标。
+        /// </summary>
+        public static Func<TaskItem, bool> CoopFlag;
 
         Point dragStart;
         bool dragArmed;
@@ -223,7 +232,11 @@ namespace TimePlanner.Core
         readonly bool compact;
         readonly Border tagPill;
         readonly Border projPill;
+        readonly Border coopPill;
+        readonly Border coopToggle;
         readonly Border deferButton;
+        readonly Border priorityButton = null;
+        readonly StackPanel priorityMenu = null;
         readonly Grid root;
 
         public TaskRow(TaskItem item, bool compact)
@@ -279,6 +292,25 @@ namespace TimePlanner.Core
             projPill = Ui.Pill("", Theme.TextMuted, Theme.Alpha(Theme.TextMuted, 0.13));
             projPill.Margin = new Thickness(0, 0, 6, 0);
             meta.Children.Add(projPill);
+            coopPill = Ui.Pill("共同", Theme.Accent, Theme.Alpha(Theme.Accent, 0.15));
+            coopPill.Margin = new Thickness(0, 0, 6, 0);
+            meta.Children.Add(coopPill);
+            if (!compact)
+            {
+                // 行上直接把「共同」露出来：点一下就在共用 / 只留本机之间切换，不用开弹窗
+                coopToggle = Ui.Round(8, Theme.Transparent, Theme.B(Theme.Border), 1);
+                coopToggle.Padding = new Thickness(7, 1, 7, 2.5);
+                coopToggle.Margin = new Thickness(0, 0, 6, 0);
+                coopToggle.VerticalAlignment = VerticalAlignment.Center;
+                coopToggle.Cursor = Cursors.Hand;
+                coopToggle.Child = Ui.Txt("共同", 11, Theme.B(Theme.TextMuted), false);
+                coopToggle.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+                {
+                    e.Handled = true;
+                    if (CoopToggle != null) CoopToggle(Item);
+                };
+                meta.Children.Add(coopToggle);
+            }
             content.Children.Add(meta);
             Grid.SetColumn(content, 2);
             root.Children.Add(content);
@@ -289,6 +321,28 @@ namespace TimePlanner.Core
             actions.Opacity = 0;
             if (!compact)
             {
+                priorityMenu = new StackPanel();
+                priorityMenu.Orientation = Orientation.Horizontal;
+                priorityMenu.Visibility = Visibility.Collapsed;
+                for (int i = 0; i < 4; i++)
+                {
+                    int level = i;
+                    Border choice = Ui.IconButton("flag", 26, 13, delegate()
+                    {
+                        Item.Priority = level;
+                        priorityMenu.Visibility = Visibility.Collapsed;
+                        if (PriorityChanged != null) PriorityChanged(Item, level);
+                        Refresh(false);
+                    }, PriorityLevel.Label(level));
+                    priorityMenu.Children.Add(choice);
+                }
+                priorityButton = Ui.IconButton("flag", 26, 13, delegate()
+                {
+                    priorityMenu.Visibility = priorityMenu.Visibility == Visibility.Visible
+                        ? Visibility.Collapsed : Visibility.Visible;
+                }, "重要性");
+                actions.Children.Add(priorityButton);
+                actions.Children.Add(priorityMenu);
                 actions.Children.Add(Ui.IconButton("pencil", 26, 13, delegate() { if (EditRequested != null) EditRequested(Item); }, "编辑"));
                 deferButton = Ui.IconButton("arrow-right", 26, 13, delegate() { if (DeferRequested != null) DeferRequested(Item); }, "推到明天");
                 actions.Children.Add(deferButton);
@@ -375,8 +429,14 @@ namespace TimePlanner.Core
                 title.FontWeight = Item.Priority >= PriorityLevel.Urgent ? FontWeights.SemiBold : FontWeights.Normal;
             }
             if (deferButton != null) deferButton.Visibility = Item.Done ? Visibility.Collapsed : Visibility.Visible;
+            if (priorityButton != null)
+            {
+                priorityButton.BorderBrush = Theme.B(Theme.PriorityColor(Item.Priority));
+                priorityButton.Background = Theme.B(Item.Priority > 0
+                    ? Theme.Alpha(Theme.PriorityColor(Item.Priority), 0.16) : Colors.Transparent);
+            }
             bar.Background = Theme.B(Item.Priority > 0 ? Theme.PriorityColor(Item.Priority) : Theme.Alpha(Theme.BorderHi, 0.7));
-            bar.Width = Item.Priority > 0 ? 3 : 2;
+            bar.Width = Item.Priority >= PriorityLevel.Critical ? 5 : (Item.Priority > 0 ? 3 : 2);
 
             if (Item.Tag != null && Item.Tag.Length > 0)
             {
@@ -397,6 +457,18 @@ namespace TimePlanner.Core
             else
             {
                 projPill.Visibility = Visibility.Collapsed;
+            }
+
+            bool shared = CoopFlag != null && CoopFlag(Item);
+            // 主程序里行上那枚「共同」本身就是开关；插件是紧凑版，只留一枚标
+            coopPill.Visibility = (shared && compact) ? Visibility.Visible : Visibility.Collapsed;
+            if (coopToggle != null)
+            {
+                coopToggle.Background = Theme.B(shared ? Theme.Alpha(Theme.Accent, 0.20) : Colors.Transparent);
+                coopToggle.BorderBrush = Theme.B(shared ? Theme.Alpha(Theme.Accent, 0.55) : Theme.Border);
+                TextBlock ct = (TextBlock)coopToggle.Child;
+                ct.Foreground = Theme.B(shared ? Theme.Accent : Theme.TextMuted);
+                ct.FontWeight = shared ? FontWeights.SemiBold : FontWeights.Normal;
             }
         }
     }

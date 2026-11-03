@@ -72,6 +72,7 @@ namespace TimePlanner.Core
 
         public static Color PriorityColor(int p)
         {
+            if (p >= PriorityLevel.Critical) return C("#E14B4B");
             if (p >= PriorityLevel.Urgent) return Danger;
             if (p == PriorityLevel.Important) return Warning;
             return TextFaint;

@@ -15,6 +15,8 @@ namespace TimePlanner.App
         static TrayIcon tray;
         static string appliedAccent;
         static bool lastWidgetVisible;
+        static System.Windows.Threading.DispatcherTimer nbaReminderTimer;
+        static DateTime nbaReminderShown = DateTime.MinValue;
 
         [STAThread]
         public static void Main(string[] args)
@@ -43,7 +45,7 @@ namespace TimePlanner.App
             appliedAccent = store.Settings.Accent;
             Theme.SetAccent(appliedAccent);
 
-            bool trayOnly = Has(args, "--tray");
+            bool trayOnly = Has(args, "--tray") && !Has(args, "--show");
 
             Application app = new Application();
             app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
@@ -63,6 +65,7 @@ namespace TimePlanner.App
             store.Changed += OnStoreChanged;
             lastWidgetVisible = store.Settings.WidgetVisible;
             WidgetLauncher.Sync(lastWidgetVisible);
+            StartNbaReminder();
 
             app.Run();
         }
@@ -98,6 +101,23 @@ namespace TimePlanner.App
                 DesktopInterop.TrimWorkingSet();
             };
             t.Start();
+        }
+
+        static void StartNbaReminder()
+        {
+            nbaReminderTimer = new System.Windows.Threading.DispatcherTimer();
+            nbaReminderTimer.Interval = TimeSpan.FromSeconds(20);
+            nbaReminderTimer.Tick += delegate(object sender, EventArgs args)
+            {
+                DateTime now = TimePlanner.Core.LocalClock.Now;
+                if ((now.Hour > 22 || (now.Hour == 22 && now.Minute >= 30)) &&
+                    nbaReminderShown.Date != now.Date)
+                {
+                    nbaReminderShown = now.Date;
+                    NbaReminderWindow.ShowTomorrow();
+                }
+            };
+            nbaReminderTimer.Start();
         }
 
         static void ShowMain()
@@ -258,6 +278,7 @@ namespace TimePlanner.App
 
         public static void Sync(bool visible)
         {
+            runningChecked = DateTime.MinValue;
             if (visible)
             {
                 killed = false;
@@ -272,6 +293,7 @@ namespace TimePlanner.App
 
         public static void EnsureRunning()
         {
+            runningChecked = DateTime.MinValue;
             if (IsRunning()) return;
             if (!System.IO.File.Exists(ExePath)) return;
             try
@@ -279,6 +301,7 @@ namespace TimePlanner.App
                 ProcessStartInfo psi = new ProcessStartInfo(ExePath);
                 psi.WorkingDirectory = System.IO.Path.GetDirectoryName(ExePath);
                 Process.Start(psi);
+                runningChecked = DateTime.MinValue;
             }
             catch (Exception) { }
         }

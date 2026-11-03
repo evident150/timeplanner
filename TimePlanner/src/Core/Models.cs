@@ -63,7 +63,7 @@ namespace TimePlanner.Core
             if (Tag == null) Tag = "";
             if (ProjectId == null) ProjectId = "";
             Date = Date.Date;
-            if (Priority < 0 || Priority > 2) Priority = 0;
+            if (Priority < 0 || Priority > 3) Priority = 0;
         }
     }
 
@@ -152,10 +152,12 @@ namespace TimePlanner.Core
         public const int Normal = 0;
         public const int Important = 1;
         public const int Urgent = 2;
+        public const int Critical = 3;
 
         public static string Label(int p)
         {
-            if (p >= Urgent) return "紧急";
+            if (p >= Critical) return "最高";
+            if (p == Urgent) return "紧急";
             if (p == Important) return "重要";
             return "普通";
         }

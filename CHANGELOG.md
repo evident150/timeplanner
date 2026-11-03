@@ -54,6 +54,7 @@ TimePlanner/src/Core/NetSync.cs         云端合并：本地 ↔ 云端对账�
 ```
 TimePlanner/src/Core/Steps.cs           大项目份数横条 + 份数步进器（sp1 起）
 TimePlanner/src/App/AccountPage.cs      云端共用页：账号 / 我的计划 / 成员（sp3 起）
+TimePlanner/src/Core/Controls.cs        任务行控件（1.5.4 起整份同步：两条线本来就是同一份）
 ```
 
 同步到经典版（仓库根目录跑）：
@@ -73,7 +74,30 @@ powershell -NoProfile -ExecutionPolicy Bypass -File sync-classic.ps1 -Version 1.
 
 ## 未发布
 
-（两条线的功能改动都已经发出去：特别版见 `sp3`，经典版见 `1.5.4`。）
+- `[需要移植]` 手机网页沿用四级颜色分区显示，继续复用已有 `priority` 字段。
+
+- 经典版桌面端改动、NBA 赛程小窗和每日提醒已在 **1.5.5** 发布；手机网页仍待单独发布。
+
+### 手机网页（未发版；不进 exe，也不占版本号）
+
+- **`docs/index.html`**：不用编译的网页客户端。手机浏览器打开就能登录同一个 Supabase 账号、
+  看当前这份共用计划、点一下勾完成、加任务；登录 / 注册 / 用邀请码加入都在页面里。
+  每 15 秒自动对一次；勾一下就是 `rev+1` 写回云端，电脑端下次对账就拉下来（反过来也一样）。
+- **2026-10-20 手机页改版（本地已改，待发布）**：顶上「今天 / 明天 / 全部」三个视图，带未完成数，
+  点一下只筛列表（以前那两枚只改添加日期，看着像没反应）；另加当日进度条、优先级色条、标签、
+  已完成折叠（点开才渲染，不再每次把几十条已完成塞进 DOM）。
+- **手机页不再干等网络**：勾完成 / 加任务先在屏幕上生效，再后台写回；失败自动回滚并提示。
+  自动同步每 15 秒对一次，**只有数据真变了才重画**；正在输入时先不打断，草稿重画后还在。
+- 发布：GitHub Pages 从 `main` 的 `/docs` 出，地址 https://evident150.github.io/timeplanner/ ，
+  所有人打开就能用（各登各的账号）。`docs/config.js` 里的 anon key **是公开的**（RLS 挡数据）；
+  桌面端 / exe 那边仍然不放 key。
+
+### 默认线：经典版（工具链 / 约定，不进版本段）
+
+- **仓库默认分支改成 `classic`**（2026-10-09，用户定的）：GitHub 上点开仓库默认看到的就是经典版源码，
+  不再是圣旨皮那份。只动了远端「默认分支」这一个设置（`PATCH /repos/evident150/timeplanner` 传
+  `{"default_branch":"classic"}`），源码树、分支、标签、发行版一个没动，想改回来一句话的事。
+  本地 `git remote set-head origin -a` 也跟上了，`origin/HEAD` 现在指着 `classic`。
 
 ### 工具链 / 这台机器上的约定（不进版本段）
 ### 打包 / 运行目录（工具链改动，两条线都适用）
@@ -97,6 +121,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File sync-classic.ps1 -Version 1.
 - **同步脚本的一处幂等修正**：「项目档案」和「云端共用」两步改的是同一行 `pages` 数组，锚点原先带着
   结尾的 ` };`，第二遍再跑就既不是老写法也不是新写法（报「经典版源码动过了？」）；现在锚点只对到
   引号那一段，重复跑多少遍结果都一样。
+
+- **经典版这条线也进仓库了（分支 `classic`，2026-10-08）**：以前经典版源码只在本地 `work/classic`、
+  从不提交，于是标签 `classic/v1.5.4` 挂在主线那个提交上 —— 点 GitHub 的 `Source code` 下下来的是
+  圣旨皮那份源码，`exe/` 里也是特别版的 exe。现在经典版源码树落在常驻分支 `classic` 上
+  （`classic/v1.5.4` 指到这里，提交里带着经典版自己的免编译包 `exe/`）；`sync-classic.ps1` 默认从
+  这条分支同步（`-ClassicTag` 默认 `classic`），`-Release` 顺手刷新 `exe/`。
 
 ---
 
@@ -245,6 +275,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File sync-classic.ps1 -Version 1.
 - `[内核]` 无。
 
 ### 经典版序列
+
+#### 经典版 1.5.5（2026-11-03）· 标签 `classic/v1.5.5`
+
+- `[内核]` 增加 `LocalClock` 本机时间入口；NBA 赛程从 ESPN 获取，按中国标准时间显示今明两天赛程和比分，每天 14:00 自动更新并支持手动刷新。
+- `[需要移植]` 插件增加 NBA 小窗；主程序每天 22:30 弹出次日 NBA 赛程提醒。提醒时间按本机时间。
+- `[内核]` 任务共用名单独保存在 `%APPDATA%\TimePlanner\cloud\share.json`；仅标记为共同的任务同步。取消共用会同步标记云端记录，不删除本地或对方保留的任务。无需改动 `data.json`；Supabase 需先有 `tasks.shared` 布尔列。
+- `[需要移植]` 任务编辑弹窗增加共同完成开关，任务行支持直接切换；修复编辑弹窗右上角关闭按钮。
+- `[内核]` 重要性扩展为普通 / 一般 / 紧急 / 最高，旧任务等级保持兼容。
+- `[需要移植]` 经典版任务行以色彩和边条区分四级重要性。
 
 #### 经典版 1.5.4（2026-10-08）· 标签 `classic/v1.5.4`
 

@@ -14,6 +14,8 @@ namespace TimePlanner.App
     {
         public TaskItem Result;
         public bool DeleteRequested;
+        /// <summary>「与他人共同完成」：勾上才把这条任务放进云端那份共用计划。</summary>
+        public bool Coop;
 
         readonly TaskItem draft;
         readonly HintBox titleBox;
@@ -21,12 +23,19 @@ namespace TimePlanner.App
         readonly TextBox noteBox;
         readonly TextBlock dateText;
         readonly Border[] prioCells;
+        Border coopChip;
         int priority;
         DateTime day;
         readonly bool monday;
 
         public EditDialog(TaskItem task, bool monday)
+            : this(task, monday, false)
         {
+        }
+
+        public EditDialog(TaskItem task, bool monday, bool coop)
+        {
+            Coop = coop;
             draft = task;
             Result = task.Clone();
             priority = task.Priority;
@@ -53,11 +62,12 @@ namespace TimePlanner.App
             Grid head = new Grid();
             head.ColumnDefinitions.Add(new ColumnDefinition());
             head.ColumnDefinitions.Add(new ColumnDefinition());
-            head.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            TextBlock t = Ui.Txt("编辑任务", 15, Theme.B(Theme.Text), true);
+            // 拖窗只认标题这几个字：右上角那个 × 也是按钮，把它的按下事件拿去 DragMove 就点不动了
+            t.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
                 if (e.ButtonState == MouseButtonState.Pressed) DragMove();
             };
-            TextBlock t = Ui.Txt("编辑任务", 15, Theme.B(Theme.Text), true);
             t.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(t, 0);
             head.Children.Add(t);
@@ -82,9 +92,9 @@ namespace TimePlanner.App
             mid.Orientation = Orientation.Horizontal;
             mid.Margin = new Thickness(0, 12, 0, 0);
 
-            prioCells = new Border[3];
-            string[] names = new string[] { "普通", "重要", "紧急" };
-            for (int i = 0; i < 3; i++)
+            prioCells = new Border[4];
+            string[] names = new string[] { "普通", "一般", "紧急", "最高" };
+            for (int i = 0; i < 4; i++)
             {
                 int idx = i;
                 Color c = i == 0 ? Theme.TextMuted : Theme.PriorityColor(i);
@@ -143,6 +153,30 @@ namespace TimePlanner.App
             tagBox.Box.Text = task.Tag;
             tagWrap.Child = tagBox;
             root.Children.Add(tagWrap);
+
+            // 与他人共同完成：勾上，这条任务就放进云端那份共用计划 —— 两个人一起做完它，
+            // 谁那边勾上都算数，改动互相看得到。
+            StackPanel coopRow = new StackPanel();
+            coopRow.Orientation = Orientation.Horizontal;
+            coopRow.Margin = new Thickness(0, 12, 0, 0);
+            coopChip = Ui.Round(8, Theme.Transparent, Theme.B(Theme.Border), 1);
+            coopChip.Padding = new Thickness(11, 5, 12, 6);
+            coopChip.Cursor = Cursors.Hand;
+            coopChip.Child = Ui.Txt("与他人共同完成", 12, Theme.B(Theme.TextMuted), false);
+            coopChip.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                Coop = !Coop;
+                PaintCoop();
+            };
+            coopRow.Children.Add(coopChip);
+            root.Children.Add(coopRow);
+
+            TextBlock coopHint = Ui.Txt("勾上：放进共用计划，你们都能看见、都能勾；不勾：这条只留在本机。", 11.5, Theme.B(Theme.TextFaint), false);
+            coopHint.TextWrapping = TextWrapping.Wrap;
+            coopHint.Margin = new Thickness(0, 7, 0, 0);
+            root.Children.Add(coopHint);
+            PaintCoop();
 
             // 备注
             Border noteWrap = Ui.Round(10, Theme.B(Theme.PanelSoft), Theme.B(Theme.Border), 1);
@@ -223,6 +257,16 @@ namespace TimePlanner.App
                 t.Foreground = Theme.B(on ? c : Theme.TextMuted);
                 t.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
             }
+        }
+
+        void PaintCoop()
+        {
+            if (coopChip == null) return;
+            coopChip.Background = Theme.B(Coop ? Theme.Alpha(Theme.Accent, 0.20) : Colors.Transparent);
+            coopChip.BorderBrush = Theme.B(Coop ? Theme.Alpha(Theme.Accent, 0.7) : Theme.Border);
+            TextBlock t = (TextBlock)coopChip.Child;
+            t.Foreground = Theme.B(Coop ? Theme.Accent : Theme.TextMuted);
+            t.FontWeight = Coop ? FontWeights.SemiBold : FontWeights.Normal;
         }
 
         void Save()

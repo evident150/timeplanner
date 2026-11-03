@@ -77,6 +77,8 @@ namespace TimePlanner.Core
         [DataMember(Name = "rev")] public int Rev;
         [DataMember(Name = "updated_at")] public string UpdatedAt;
         [DataMember(Name = "deleted_at")] public string DeletedAt;
+        /// <summary>false = 已经取消共用。老库还没加这一列时是 null，按「共用」算。</summary>
+        [DataMember(Name = "shared")] public bool? Shared;
         [DataMember(Name = "created_by")] public string CreatedBy;
         [DataMember(Name = "completed_by")] public string CompletedBy;
     }
@@ -470,6 +472,20 @@ namespace TimePlanner.Core
             }
             string q = Root + "/rest/v1/" + table + "?workspace_id=eq." + CurrentWorkspace() + "&id=in.(" + sb + ")";
             Request("PATCH", q, "{\"deleted_at\":\"" + Iso(DateTime.Now) + "\"}", Token(), "return=minimal");
+        }
+
+        /// <summary>只改 shared 这一列：取消共用时通知云端，任务内容一个字不动。</summary>
+        public static void SetTasksShared(List<string> ids, bool shared)
+        {
+            if (ids == null || ids.Count == 0) return;
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < ids.Count; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append(ids[i]);
+            }
+            string q = Root + "/rest/v1/tasks?workspace_id=eq." + CurrentWorkspace() + "&id=in.(" + sb + ")";
+            Request("PATCH", q, "{\"shared\":" + (shared ? "true" : "false") + "}", Token(), "return=minimal");
         }
 
         public static List<CloudTask> FetchTasks()

@@ -63,6 +63,7 @@ namespace TimePlanner.App
                 else
                 {
                     sp.Children.Add(BuildSyncCard());
+                    sp.Children.Add(Note("只有勾了「与他人共同完成」的任务才会上云、才会跟对方对账；没勾的都留在本机。勾选在任务编辑弹窗里（双击任务）。"));
                     sp.Children.Add(BuildMembersCard());
                 }
                 if (AccountAuto.Plans != null && AccountAuto.Plans.Count > 0) sp.Children.Add(BuildPlansCard());
