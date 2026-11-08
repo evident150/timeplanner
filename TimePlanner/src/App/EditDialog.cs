@@ -21,6 +21,11 @@ namespace TimePlanner.App
         readonly HintBox titleBox;
         readonly HintBox tagBox;
         readonly TextBox noteBox;
+        readonly TextBox minutesBox;
+        readonly TextBox deadlineBox;
+        readonly TextBox startBox;
+        readonly CheckBox lockedBox;
+        readonly CheckBox splitBox;
         readonly TextBlock dateText;
         readonly Border[] prioCells;
         Border coopChip;
@@ -46,7 +51,7 @@ namespace TimePlanner.App
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
             Background = Theme.B(Colors.Transparent);
-            Width = 470;
+            Width = 520;
             SizeToContent = SizeToContent.Height;
             ResizeMode = ResizeMode.NoResize;
             ShowInTaskbar = false;
@@ -153,6 +158,30 @@ namespace TimePlanner.App
             tagBox.Box.Text = task.Tag;
             tagWrap.Child = tagBox;
             root.Children.Add(tagWrap);
+
+            PlanningInfo planning = AutoPlanner.Get(task.Id);
+            StackPanel durationRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
+            TextBlock durationLabel = Ui.Txt("预计耗时  ", 12, Theme.B(Theme.TextMuted), false);
+            durationLabel.VerticalAlignment = VerticalAlignment.Center;
+            durationRow.Children.Add(durationLabel);
+            minutesBox = PlanningInputs.Box(planning.Minutes == 0 ? "" : planning.Minutes.ToString(), 68, "预计耗时，可留空；排期时逐项选择");
+            durationRow.Children.Add(PlanningInputs.Duration(minutesBox));
+            splitBox = PlanningInputs.Check("可分段", planning.Splittable);
+            durationRow.Children.Add(splitBox);
+            root.Children.Add(durationRow);
+            StackPanel deadlineRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
+            TextBlock deadlineLabel = Ui.Txt("截止日期  ", 12, Theme.B(Theme.TextMuted), false);
+            deadlineLabel.VerticalAlignment = VerticalAlignment.Center;
+            deadlineRow.Children.Add(deadlineLabel);
+            deadlineBox = PlanningInputs.Box(planning.Deadline.HasValue ? planning.Deadline.Value.ToString("yyyy-MM-dd") : "", 122, "可留空，格式 yyyy-MM-dd");
+            deadlineRow.Children.Add(deadlineBox);
+            startBox = PlanningInputs.Box(planning.Start.HasValue ? planning.Start.Value.ToString("HH:mm") : "", 70, "锁定开始时间 HH:mm");
+            startBox.Margin = new Thickness(10, 0, 0, 0);
+            startBox.LostKeyboardFocus += delegate { PlanningInputs.FormatTime(startBox); };
+            deadlineRow.Children.Add(startBox);
+            lockedBox = PlanningInputs.Check("锁定时段", planning.Locked);
+            deadlineRow.Children.Add(lockedBox);
+            root.Children.Add(deadlineRow);
 
             // 与他人共同完成：勾上，这条任务就放进云端那份共用计划 —— 两个人一起做完它，
             // 谁那边勾上都算数，改动互相看得到。
@@ -274,13 +303,53 @@ namespace TimePlanner.App
             string title = titleBox.Box.Text == null ? "" : titleBox.Box.Text.Trim();
             if (title.Length == 0) { DialogResult = false; return; }
             Result.Title = title;
+            int minutes = 0;
+            if (!string.IsNullOrWhiteSpace(minutesBox.Text) &&
+                (!int.TryParse(minutesBox.Text, out minutes) || minutes < 5 || minutes > 1440))
+            {
+                MessageBox.Show(this, "预计耗时可留空，或填写 5～1440 分钟。", "输入无效", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            DateTime deadline = DateTime.MinValue;
+            string deadlineText = deadlineBox.Text == null ? "" : deadlineBox.Text.Trim();
+            if (deadlineText.Length > 0 && !DateTime.TryParseExact(deadlineText, "yyyy-MM-dd",
+                System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out deadline))
+            {
+                MessageBox.Show(this, "截止日期请按 yyyy-MM-dd 输入，也可以留空。", "输入无效", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            PlanningInfo planning = AutoPlanner.Get(Result.Id);
+            planning.Minutes = minutes;
+            planning.Deadline = deadlineText.Length == 0 ? (DateTime?)null : deadline.Date;
+            planning.Locked = lockedBox.IsChecked == true;
+            planning.Splittable = splitBox.IsChecked == true;
+            planning.Segments = null;
+            int startMinute = 0;
+            if (planning.Locked)
+            {
+                try { startMinute = PlanningInputs.Time(startBox.Text); }
+                catch (ArgumentException)
+                {
+                    MessageBox.Show(this, "锁定时段请填写小时（如 9）或 HH:mm 格式的开始时间。", "输入无效", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+                if (startMinute >= 1440)
+                {
+                    MessageBox.Show(this, "锁定开始时间必须早于 24:00。", "输入无效", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+            }
+            planning.Start = planning.Locked ? day.Date.AddMinutes(startMinute) : (DateTime?)null;
             Result.Tag = tagBox.Box.Text == null ? "" : tagBox.Box.Text.Trim();
             Result.Note = noteBox.Text == null ? "" : noteBox.Text.Trim();
             Result.Priority = priority;
             Result.Date = day.Date;
             Result.Done = draft.Done;
             Result.DoneAt = draft.DoneAt;
+            PendingPlanning = planning;
             DialogResult = true;
         }
+
+        public PlanningInfo PendingPlanning;
     }
 }

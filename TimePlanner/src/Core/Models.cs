@@ -158,7 +158,7 @@ namespace TimePlanner.Core
         {
             if (p >= Critical) return "最高";
             if (p == Urgent) return "紧急";
-            if (p == Important) return "重要";
+            if (p == Important) return "一般";
             return "普通";
         }
     }

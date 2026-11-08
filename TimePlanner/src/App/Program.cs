@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using System.Windows;
@@ -16,6 +17,7 @@ namespace TimePlanner.App
         static string appliedAccent;
         static bool lastWidgetVisible;
         static System.Windows.Threading.DispatcherTimer nbaReminderTimer;
+        static System.Windows.Threading.DispatcherTimer reminderTimer;
         static DateTime nbaReminderShown = DateTime.MinValue;
 
         [STAThread]
@@ -40,7 +42,20 @@ namespace TimePlanner.App
             Diagnostics.HookCrash();
             Diagnostics.WatchUi();
             store = new Store();
-            store.Load();
+            try { store.Load(); }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    "TimePlanner 未能安全读取计划数据，因此没有载入空计划或覆盖原文件。\n\n" +
+                    ex.Message + "\n\n请先备份数据文件后再处理。",
+                    "计划数据无法读取",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+                return;
+            }
+            ReminderStore.Load();
+            if (ReminderStore.LoadError != null)
+                Diagnostics.Log("提醒", ReminderStore.LoadError);
             store.StartWatching();
             appliedAccent = store.Settings.Accent;
             Theme.SetAccent(appliedAccent);
@@ -66,6 +81,7 @@ namespace TimePlanner.App
             lastWidgetVisible = store.Settings.WidgetVisible;
             WidgetLauncher.Sync(lastWidgetVisible);
             StartNbaReminder();
+            StartReminderChecks();
 
             app.Run();
         }
@@ -118,6 +134,27 @@ namespace TimePlanner.App
                 }
             };
             nbaReminderTimer.Start();
+        }
+
+        static void StartReminderChecks()
+        {
+            reminderTimer = new System.Windows.Threading.DispatcherTimer();
+            reminderTimer.Interval = TimeSpan.FromSeconds(10);
+            reminderTimer.Tick += delegate(object sender, EventArgs args) { CheckReminders(); };
+            reminderTimer.Start();
+            CheckReminders();
+        }
+
+        static void CheckReminders()
+        {
+            try
+            {
+                DateTime now = TimePlanner.Core.LocalClock.Now;
+                List<ReminderItem> due = ReminderStore.TakeDue(now, store.Data.Tasks);
+                for (int i = 0; i < due.Count; i++)
+                    ReminderWindow.ShowReminder(due[i], now);
+            }
+            catch (Exception ex) { Diagnostics.Log("提醒", ex.ToString()); }
         }
 
         static void ShowMain()

@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
@@ -98,6 +100,15 @@ namespace TimePlanner.App
                 }, false);
                 defer.Margin = new Thickness(10, 0, 0, 0);
                 pageActions.Children.Add(defer);
+                Border plan = Ui.TextButton("智能排时间", delegate()
+                {
+                    AutoPlanDialog dlg = new AutoPlanDialog(open, day);
+                    dlg.Owner = this;
+                    if (dlg.ShowDialog() == true)
+                        Store.MoveManyTo(dlg.DeferredTaskIds, day.AddDays(1));
+                }, true);
+                plan.Margin = new Thickness(8, 0, 0, 0);
+                pageActions.Children.Add(plan);
             }
 
             StackPanel sp = new StackPanel();
@@ -313,7 +324,7 @@ namespace TimePlanner.App
             Grid.SetColumn(plus, 0);
             g.Children.Add(plus);
 
-            HintBox box = new HintBox(watermark + "　（!! 紧急，! 重要，#标签）", 13);
+            HintBox box = new HintBox(watermark + "　（!!! 最高，!! 紧急，! 一般，#标签）", 13);
             box.VerticalAlignment = VerticalAlignment.Center;
             box.Submitted = delegate(string text)
             {
@@ -526,6 +537,300 @@ namespace TimePlanner.App
             return Ui.Scroll(sp);
         }
 
+        // ---------------- 提醒 ----------------
+
+        UIElement BuildRemindersPage()
+        {
+            pageTitle.Text = "提醒";
+            pageSubtitle.Text = "为已有事件设置提醒与重复周期";
+            pageActions.Children.Clear();
+
+            StackPanel content = new StackPanel();
+            content.Margin = new Thickness(26, 0, 26, 26);
+            content.MaxWidth = 760;
+            content.HorizontalAlignment = HorizontalAlignment.Left;
+
+            if (ReminderStore.LoadError != null)
+            {
+                TextBlock warning = Ui.Txt("提醒文件无法安全读取，原文件已保留；当前不能新增或删除提醒。\n" + ReminderStore.LoadError,
+                    12, Theme.B(Theme.Danger), false);
+                warning.TextWrapping = TextWrapping.Wrap;
+                content.Children.Add(Cards.Panel("提醒数据错误", null, warning));
+            }
+
+            DateTime defaultTime = DateTime.Now.AddMinutes(5);
+            List<TaskItem> tasks = Store.Data.Tasks.OrderBy(t => t.Date).ThenBy(t => t.Sort).ToList();
+            ComboBox taskPicker = new ComboBox
+            {
+                MinWidth = 340,
+                Height = 36,
+                Background = Theme.B(Theme.PanelSoft),
+                Foreground = Theme.B(Theme.Text),
+                BorderBrush = Theme.B(Theme.Border),
+                FontFamily = Theme.Font,
+                FontSize = 13,
+                Padding = new Thickness(8, 5, 8, 5),
+                IsEnabled = tasks.Count > 0
+            };
+            taskPicker.Style = ReminderPickerStyle();
+            for (int i = 0; i < tasks.Count; i++)
+            {
+                TaskItem task = tasks[i];
+                ComboBoxItem option = new ComboBoxItem
+                {
+                    Content = task.Date.ToString("M月d日") + " · " + task.Title + (task.Done ? "（已完成）" : ""),
+                    Tag = task.Id
+                };
+                taskPicker.Items.Add(option);
+            }
+            if (taskPicker.Items.Count > 0) taskPicker.SelectedIndex = 0;
+            ComboBox repeatPicker = new ComboBox
+            {
+                MinWidth = 140,
+                Height = 36,
+                Background = Theme.B(Theme.PanelSoft),
+                Foreground = Theme.B(Theme.Text),
+                BorderBrush = Theme.B(Theme.Border),
+                FontFamily = Theme.Font,
+                FontSize = 13,
+                Padding = new Thickness(8, 5, 8, 5)
+            };
+            repeatPicker.Style = ReminderPickerStyle();
+            string[] repeatNames = { "仅一次", "每日", "每周", "每月", "工作日" };
+            string[] repeatValues = { "once", "daily", "weekly", "monthly", "workday" };
+            for (int i = 0; i < repeatNames.Length; i++)
+                repeatPicker.Items.Add(new ComboBoxItem { Content = repeatNames[i], Tag = repeatValues[i] });
+            repeatPicker.SelectedIndex = 0;
+            TextBox hour = PlanningInputs.Box(defaultTime.ToString("HH"), 62, "小时 0～23");
+            TextBox minute = PlanningInputs.Box(defaultTime.ToString("mm"), 62, "分钟 0～59");
+
+            StackPanel form = new StackPanel();
+            form.Children.Add(Cards.Row("选择事件", null, taskPicker));
+            form.Children.Add(Cards.Row("重复方式", null, repeatPicker));
+            StackPanel dateTime = new StackPanel { Orientation = Orientation.Horizontal };
+            TextBlock at = Ui.Txt("提醒时间  时", 12, Theme.B(Theme.TextMuted), false);
+            dateTime.Children.Add(at);
+            dateTime.Children.Add(hour);
+            TextBlock colon = Ui.Txt("分", 12, Theme.B(Theme.TextMuted), false);
+            colon.Margin = new Thickness(6, 0, 0, 0);
+            dateTime.Children.Add(colon);
+            dateTime.Children.Add(minute);
+            foreach (UIElement child in dateTime.Children)
+            {
+                FrameworkElement element = child as FrameworkElement;
+                if (element != null) element.VerticalAlignment = VerticalAlignment.Center;
+            }
+            dateTime.Margin = new Thickness(0, 0, 0, 12);
+            form.Children.Add(dateTime);
+
+            Border add = Ui.TextButton("添加提醒", delegate()
+            {
+                int h, min;
+                ComboBoxItem selectedTask = taskPicker.SelectedItem as ComboBoxItem;
+                ComboBoxItem selectedRepeat = repeatPicker.SelectedItem as ComboBoxItem;
+                if (selectedTask == null || selectedRepeat == null)
+                {
+                    MessageBox.Show(this, "请先在今日或本周计划中添加事件。", "没有可选事件",
+                        MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+                if (!int.TryParse(hour.Text, out h) || !int.TryParse(minute.Text, out min))
+                {
+                    MessageBox.Show(this, "提醒时、分请填写数字。", "输入无效", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+                try
+                {
+                    string taskId = selectedTask.Tag as string;
+                    TaskItem task = ReminderStore.FindTask(Store.Data.Tasks, taskId);
+                    if (task == null) throw new ArgumentException("所选事件已不存在，请重新选择。");
+                    ReminderStore.Add(new ReminderItem
+                    {
+                        TaskId = task.Id,
+                        Title = task.Title,
+                        Repeat = selectedRepeat.Tag as string,
+                        Hour = h,
+                        Minute = min
+                    });
+                    Refresh();
+                }
+                catch (ArgumentException ex)
+                {
+                    MessageBox.Show(this, ex.Message, "输入无效", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, "提醒未能保存，原有提醒保持不变。\n" + ex.Message, "保存失败", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+            }, true);
+            add.HorizontalAlignment = HorizontalAlignment.Left;
+            StackPanel reminderActions = new StackPanel { Orientation = Orientation.Horizontal };
+            reminderActions.Children.Add(add);
+            Border preview = Ui.TextButton("预览土豆弹窗", delegate()
+            {
+                ComboBoxItem selected = taskPicker.SelectedItem as ComboBoxItem;
+                TaskItem task = selected == null ? null :
+                    ReminderStore.FindTask(Store.Data.Tasks, selected.Tag as string);
+                ReminderWindow.ShowReminder(new ReminderItem
+                {
+                    Title = task == null ? "事件提醒预览" : task.Title
+                }, LocalClock.Now);
+            }, false);
+            preview.Margin = new Thickness(8, 0, 0, 0);
+            reminderActions.Children.Add(preview);
+            form.Children.Add(reminderActions);
+            content.Children.Add(Cards.Panel("新建事件提醒",
+                "从事件日期开始：每周按星期、每月按日号（缺少该日则跳过），工作日为周一至周五。程序需运行或驻留托盘。",
+                form));
+
+            StackPanel list = new StackPanel();
+            IList<ReminderItem> reminders = ReminderStore.Items;
+            if (reminders.Count == 0)
+            {
+                TextBlock empty = Ui.Txt("还没有提醒", 13, Theme.B(Theme.TextFaint), false);
+                list.Children.Add(empty);
+            }
+            else
+            {
+                for (int i = 0; i < reminders.Count; i++)
+                {
+                    ReminderItem reminder = reminders[i];
+                    TaskItem linkedTask = ReminderStore.FindTask(tasks, reminder.TaskId);
+                    Border row = Ui.Round(8, Theme.B(Theme.PanelSoft), Theme.B(Theme.Border), 1);
+                    row.Padding = new Thickness(13, 11, 12, 11);
+                    row.Margin = new Thickness(0, 0, 0, 7);
+                    Grid line = new Grid();
+                    line.ColumnDefinitions.Add(new ColumnDefinition());
+                    line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    StackPanel detail = new StackPanel();
+                    TextBlock reminderTitle = Ui.Txt(linkedTask == null
+                        ? (ReminderStore.IsLegacy(reminder) ? "旧年度提醒 · " + reminder.Title : "事件已不存在 · " + reminder.Title)
+                        : linkedTask.Title, 13, Theme.B(Theme.Text), true);
+                    reminderTitle.TextWrapping = TextWrapping.Wrap;
+                    detail.Children.Add(reminderTitle);
+                    string repeatLabel = reminder.Repeat == "daily" ? "每日" :
+                        reminder.Repeat == "weekly" ? "每周" :
+                        reminder.Repeat == "monthly" ? "每月" :
+                        reminder.Repeat == "workday" ? "工作日" :
+                        ReminderStore.IsLegacy(reminder) ? "已停用（旧年度提醒）" : "仅一次";
+                    string taskDay = linkedTask == null ? "" : linkedTask.Date.ToString(" · 从 M月d日开始");
+                    TextBlock when = Ui.Txt(ReminderStore.IsLegacy(reminder)
+                        ? "旧数据已保留，不再触发"
+                        : string.Format("{0}{1} · {2:00}:{3:00}", repeatLabel, taskDay, reminder.Hour, reminder.Minute),
+                        11.5, Theme.B(Theme.TextFaint), false);
+                    when.Margin = new Thickness(0, 4, 0, 0);
+                    detail.Children.Add(when);
+                    line.Children.Add(detail);
+                    Border remove = Ui.TextButton("删除", delegate()
+                    {
+                        try { ReminderStore.Delete(reminder.Id); Refresh(); }
+                        catch (Exception ex)
+                        {
+                            MessageBox.Show(this, "提醒未能删除。\n" + ex.Message, "操作失败", MessageBoxButton.OK, MessageBoxImage.Error);
+                        }
+                    }, false);
+                    remove.VerticalAlignment = VerticalAlignment.Center;
+                    Grid.SetColumn(remove, 1);
+                    line.Children.Add(remove);
+                    row.Child = line;
+                    list.Children.Add(row);
+                }
+            }
+            content.Children.Add(Cards.Panel("已设置的提醒", null, list));
+            return Ui.Scroll(content);
+        }
+
+        Style ReminderPickerStyle()
+        {
+            RelativeSource parent = new RelativeSource(RelativeSourceMode.TemplatedParent);
+            ControlTemplate toggleTemplate = new ControlTemplate(typeof(ToggleButton));
+            FrameworkElementFactory toggleBorder = new FrameworkElementFactory(typeof(Border));
+            toggleBorder.SetValue(Border.BackgroundProperty, Theme.B(Theme.PanelHi));
+            FrameworkElementFactory arrow = new FrameworkElementFactory(typeof(TextBlock));
+            arrow.SetValue(TextBlock.TextProperty, "v");
+            arrow.SetValue(TextBlock.ForegroundProperty, Theme.B(Theme.TextMuted));
+            arrow.SetValue(TextBlock.FontSizeProperty, 11.0);
+            arrow.SetValue(TextBlock.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            arrow.SetValue(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center);
+            toggleBorder.AppendChild(arrow);
+            toggleTemplate.VisualTree = toggleBorder;
+
+            FrameworkElementFactory root = new FrameworkElementFactory(typeof(Grid));
+            FrameworkElementFactory frame = new FrameworkElementFactory(typeof(Border));
+            frame.SetBinding(Border.BackgroundProperty, new System.Windows.Data.Binding("Background") { RelativeSource = parent });
+            frame.SetBinding(Border.BorderBrushProperty, new System.Windows.Data.Binding("BorderBrush") { RelativeSource = parent });
+            frame.SetBinding(Border.BorderThicknessProperty, new System.Windows.Data.Binding("BorderThickness") { RelativeSource = parent });
+            frame.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+            root.AppendChild(frame);
+
+            FrameworkElementFactory selected = new FrameworkElementFactory(typeof(ContentPresenter));
+            selected.SetBinding(ContentPresenter.ContentProperty, new System.Windows.Data.Binding("SelectionBoxItem") { RelativeSource = parent });
+            selected.SetBinding(ContentPresenter.ContentTemplateProperty, new System.Windows.Data.Binding("SelectionBoxItemTemplate") { RelativeSource = parent });
+            selected.SetValue(ContentPresenter.MarginProperty, new Thickness(10, 0, 34, 0));
+            selected.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            root.AppendChild(selected);
+
+            FrameworkElementFactory toggle = new FrameworkElementFactory(typeof(ToggleButton));
+            toggle.Name = "ToggleButton";
+            toggle.SetValue(ToggleButton.WidthProperty, 30.0);
+            toggle.SetValue(ToggleButton.HorizontalAlignmentProperty, HorizontalAlignment.Right);
+            toggle.SetValue(ToggleButton.FocusableProperty, false);
+            toggle.SetValue(ToggleButton.TemplateProperty, toggleTemplate);
+            toggle.SetValue(ToggleButton.ContentProperty, "");
+            toggle.SetBinding(ToggleButton.IsCheckedProperty, new System.Windows.Data.Binding("IsDropDownOpen")
+            {
+                RelativeSource = parent,
+                Mode = System.Windows.Data.BindingMode.TwoWay
+            });
+            root.AppendChild(toggle);
+
+            FrameworkElementFactory popup = new FrameworkElementFactory(typeof(System.Windows.Controls.Primitives.Popup));
+            popup.Name = "PART_Popup";
+            popup.SetValue(System.Windows.Controls.Primitives.Popup.PlacementProperty, System.Windows.Controls.Primitives.PlacementMode.Bottom);
+            popup.SetValue(System.Windows.Controls.Primitives.Popup.AllowsTransparencyProperty, true);
+            popup.SetValue(System.Windows.Controls.Primitives.Popup.FocusableProperty, false);
+            popup.SetBinding(System.Windows.Controls.Primitives.Popup.IsOpenProperty,
+                new System.Windows.Data.Binding("IsDropDownOpen") { RelativeSource = parent });
+            popup.SetBinding(System.Windows.Controls.Primitives.Popup.PlacementTargetProperty,
+                new System.Windows.Data.Binding { RelativeSource = parent });
+            FrameworkElementFactory popupBorder = new FrameworkElementFactory(typeof(Border));
+            popupBorder.SetValue(Border.BackgroundProperty, Theme.B(Theme.Panel));
+            popupBorder.SetValue(Border.BorderBrushProperty, Theme.B(Theme.Border));
+            popupBorder.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+            popupBorder.SetValue(Border.PaddingProperty, new Thickness(3));
+            FrameworkElementFactory scroll = new FrameworkElementFactory(typeof(ScrollViewer));
+            scroll.SetValue(ScrollViewer.MaxHeightProperty, 260.0);
+            scroll.SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty, ScrollBarVisibility.Auto);
+            scroll.AppendChild(new FrameworkElementFactory(typeof(ItemsPresenter)));
+            popupBorder.AppendChild(scroll);
+            popup.AppendChild(popupBorder);
+            root.AppendChild(popup);
+
+            ControlTemplate template = new ControlTemplate(typeof(ComboBox));
+            template.VisualTree = root;
+            Trigger openPopup = new Trigger { Property = ComboBox.IsDropDownOpenProperty, Value = true };
+            openPopup.Setters.Add(new Setter(System.Windows.Controls.Primitives.Popup.IsOpenProperty, true, "PART_Popup"));
+            template.Triggers.Add(openPopup);
+            Style style = new Style(typeof(ComboBox));
+            style.Setters.Add(new Setter(Control.TemplateProperty, template));
+            style.Setters.Add(new Setter(Control.ForegroundProperty, Theme.B(Theme.Text)));
+            style.Setters.Add(new Setter(Control.BackgroundProperty, Theme.B(Theme.PanelSoft)));
+            style.Setters.Add(new Setter(Control.BorderBrushProperty, Theme.B(Theme.Border)));
+            style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
+            style.Setters.Add(new Setter(Control.FontFamilyProperty, Theme.Font));
+            style.Setters.Add(new Setter(Control.FontSizeProperty, 13.0));
+
+            Style itemStyle = new Style(typeof(ComboBoxItem));
+            itemStyle.Setters.Add(new Setter(Control.ForegroundProperty, Theme.B(Theme.Text)));
+            itemStyle.Setters.Add(new Setter(Control.BackgroundProperty, Theme.B(Theme.Panel)));
+            itemStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(8, 6, 8, 6)));
+            Trigger hover = new Trigger { Property = ComboBoxItem.IsHighlightedProperty, Value = true };
+            hover.Setters.Add(new Setter(Control.BackgroundProperty, Theme.B(Theme.PanelHi)));
+            itemStyle.Triggers.Add(hover);
+            style.Setters.Add(new Setter(ItemsControl.ItemContainerStyleProperty, itemStyle));
+            return style;
+        }
+
         // ---------------- 设置 ----------------
 
         UIElement BuildSettingsPage()
@@ -683,7 +988,7 @@ namespace TimePlanner.App
             // 关于
             StackPanel about = new StackPanel();
             about.Children.Add(Ui.Txt(AppVersion.Display + "　·　原生 WPF（.NET Framework 4.8），无外部依赖", 12, Theme.B(Theme.TextMuted), false));
-            TextBlock keys = Ui.Txt("使用提示：\n· 输入框支持「!!」紧急、「!」重要、「#标签」快速标记\n· 桌面插件：拖动标题栏移动位置，双击标题栏打开主程序，右键查看更多操作\n· 完成任务时勾选框处会放一筒礼花（彩纸 + 一句鼓励的话），当天全部完成还会再补一筒大的\n· 主程序点 ✕ 会隐藏到托盘，托盘菜单可退出", 12, Theme.B(Theme.TextMuted), false);
+            TextBlock keys = Ui.Txt("使用提示：\n· 输入框支持「!!!」最高、「!!」紧急、「!」一般、「#标签」快速标记\n· 桌面插件：拖动标题栏移动位置，双击标题栏打开主程序，右键查看更多操作\n· 完成任务时勾选框处会放一筒礼花（彩纸 + 一句鼓励的话），当天全部完成还会再补一筒大的\n· 主程序点 ✕ 会隐藏到托盘，托盘菜单可退出", 12, Theme.B(Theme.TextMuted), false);
             keys.Margin = new Thickness(0, 8, 0, 0);
             keys.TextWrapping = TextWrapping.Wrap;
             about.Children.Add(keys);
@@ -1140,6 +1445,7 @@ namespace TimePlanner.App
             if (dlg.DeleteRequested) { Store.Delete(task.Id); return; }
             // 先记「共不共用」，再写数据：写盘会通知桌面插件重画，那时它已经读得到新的名单了。
             NetSync.SetShared(dlg.Result.Id, dlg.Coop);
+            AutoPlanner.Set(dlg.PendingPlanning);
             Store.Update(dlg.Result);
             if (wasShared != dlg.Coop) AnimatedRefresh();
         }

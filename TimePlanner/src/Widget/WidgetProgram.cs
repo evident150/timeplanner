@@ -42,7 +42,12 @@ namespace TimePlanner.Widget
             if (!created) return;
 
             Store store = new Store();
-            store.Load();
+            try { store.Load(); }
+            catch (Exception ex)
+            {
+                Diagnostics.Log("数据", "桌面插件因计划数据无法安全读取而停止：" + ex);
+                return;
+            }
             store.StartWatching();
             Diagnostics.HookCrash();
             Theme.SetAccent(store.Settings.Accent);

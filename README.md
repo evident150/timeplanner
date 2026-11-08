@@ -7,6 +7,8 @@ Windows 桌面上的时间规划小工具：一个**主程序**用来规划今�
 
 原生 WPF（.NET Framework 4.8 / C# 5），**零第三方依赖**，界面全部由 C# 代码绘制（无 XAML、无资源字典），只用 Windows 自带的 `csc.exe` 就能编译。
 
+当前经典版 **1.5.6**：智能排期支持全选切换、逐项耗时、自动休息与分段；事件提醒支持每日、每周、每月、工作日重复，并可点击土豆模型播放原爆炸动画。完整更新见 [CHANGELOG.md](CHANGELOG.md)，研究依据见 [排期规则](TimePlanner/tools/smart-planning-research.md)。
+
 ![主程序 · 今日](outputs/screenshots/main-today.png)
 
 ## 特性
@@ -32,8 +34,8 @@ Windows 桌面上的时间规划小工具：一个**主程序**用来规划今�
 
 ```powershell
 cd TimePlanner
-powershell -ExecutionPolicy Bypass -File build.ps1      # 编译到 dist\
-powershell -ExecutionPolicy Bypass -File release.ps1    # 一条命令出整套交付（并自动删掉上一版）
+powershell -ExecutionPolicy Bypass -File tools/build-classic.ps1
+powershell -ExecutionPolicy Bypass -File tools/release-classic.ps1
 ```
 
 版本号只有一个来源：`TimePlanner/version.txt`。

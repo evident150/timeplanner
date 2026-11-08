@@ -102,7 +102,7 @@ namespace TimePlanner.Core
             return x.CreatedAt.CompareTo(y.CreatedAt);
         }
 
-        /// <summary>"标题 #标签 !! " 这种快速输入解析。</summary>
+        /// <summary>"标题 #标签 !!!" 这种快速输入解析。</summary>
         public static void ParseQuickAdd(string raw, out string title, out string tag, out int priority)
         {
             title = raw == null ? "" : raw.Trim();
@@ -110,14 +110,15 @@ namespace TimePlanner.Core
             priority = 0;
             if (title.Length == 0) return;
 
-            // 结尾的 ! / !! 表示优先级
+            // 结尾的 ! / !! / !!! 表示优先级
             int bangs = 0;
             while (title.Length > 0 && title[title.Length - 1] == '!')
             {
                 bangs++;
                 title = title.Substring(0, title.Length - 1).TrimEnd();
             }
-            if (bangs >= 2) priority = PriorityLevel.Urgent;
+            if (bangs >= 3) priority = PriorityLevel.Critical;
+            else if (bangs == 2) priority = PriorityLevel.Urgent;
             else if (bangs == 1) priority = PriorityLevel.Important;
 
             // #标签
@@ -146,8 +147,10 @@ namespace TimePlanner.Core
         FileSystemWatcher _watcher;
         Timer _debounce;
         Timer _writeTimer;
+        long _changeVersion;
         bool _dirty;
         bool _loading;
+        bool _loadedFromBackup;
         string _writeError;
         string _loggedWriteError = "";
 
@@ -192,19 +195,26 @@ namespace TimePlanner.Core
 
         public void Load()
         {
+            bool hadDataFile = File.Exists(DataFile);
+            bool hadBackup = File.Exists(DataFile + ".bak");
+            string dataError = null;
+            string backupError = null;
             lock (_gate)
             {
                 _loading = true;
+                _loadedFromBackup = false;
+                _data = null;
                 try
                 {
-                    if (File.Exists(DataFile))
+                    if (hadDataFile)
                     {
                         try
                         {
                             _data = ReadFile(DataFile);
                         }
-                        catch (Exception)
+                        catch (Exception ex)
                         {
+                            dataError = ex.Message;
                             string bad = DataFile + ".corrupt-" + DateTime.Now.ToString("yyyyMMddHHmmss");
                             try { File.Copy(DataFile, bad, true); } catch (Exception) { }
                             _data = null;
@@ -212,17 +222,25 @@ namespace TimePlanner.Core
                     }
                     // 主文件读不出来（写坏了、被误删、被杀毒软件吞了）时退回到上一次写盘前的备份，
                     // 总比直接甩给用户一份空的默认数据强。
-                    if (_data == null && File.Exists(DataFile + ".bak"))
+                    if (_data == null && hadBackup)
                     {
                         try
                         {
                             _data = ReadFile(DataFile + ".bak");
+                            _loadedFromBackup = true;
                             Diagnostics.Log("数据", "data.json 读不出来，已从 data.json.bak 恢复");
                         }
-                        catch (Exception) { _data = null; }
+                        catch (Exception ex) { backupError = ex.Message; _data = null; }
                     }
                     if (_data == null)
                     {
+                        if (hadDataFile || hadBackup)
+                        {
+                            throw new InvalidDataException(
+                                "计划数据和备份都无法读取，原文件已保留，未写入空计划。" +
+                                (dataError == null ? "" : "\n数据文件错误：" + dataError) +
+                                (backupError == null ? "" : "\n备份文件错误：" + backupError));
+                        }
                         _data = AppData.CreateDefault();
                         // 首份数据就是空的：示例任务会被同步推到共用计划里，
                         // 别人那边凭空多出几条「点圆圈勾选完成…」。截图要的那套示例数据是
@@ -233,7 +251,12 @@ namespace TimePlanner.Core
                 }
                 finally { _loading = false; }
             }
-            if (!File.Exists(DataFile)) Save();
+            if (!File.Exists(DataFile) || _loadedFromBackup)
+            {
+                lock (_gate) { _dirty = true; }
+                ScheduleSave();
+                Save();
+            }
         }
 
         static AppData ReadFile(string path)
@@ -262,10 +285,38 @@ namespace TimePlanner.Core
         public void Save()
         {
             if (ReadOnly) return;
-            AppData snapshot;
-            lock (_gate) { snapshot = _data; }
-            if (snapshot == null) return;
-            if (WriteFile(snapshot)) lock (_gate) { _dirty = false; _stamp = Stamp(); }
+            byte[] snapshot;
+            long snapshotVersion;
+            try
+            {
+                lock (_gate)
+                {
+                    if (_data == null) return;
+                    snapshotVersion = _changeVersion;
+                    using (MemoryStream ms = new MemoryStream())
+                    {
+                        DataContractJsonSerializer ser = new DataContractJsonSerializer(typeof(AppData));
+                        ser.WriteObject(ms, _data);
+                        snapshot = ms.ToArray();
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                MarkWriteError(ex.Message);
+                return;
+            }
+            if (WriteFile(snapshot))
+            {
+                bool retry;
+                lock (_gate)
+                {
+                    retry = _changeVersion != snapshotVersion;
+                    _dirty = retry;
+                    _stamp = Stamp();
+                }
+                if (retry) ScheduleSave();
+            }
         }
 
         /// <summary>延后写盘：短时间内的多次改动只落盘一次，且始终在后台线程完成。</summary>
@@ -313,7 +364,7 @@ namespace TimePlanner.Core
             if (dirty) Save();
         }
 
-        bool WriteFile(AppData snapshot)
+        bool WriteFile(byte[] snapshot)
         {
             string tmp = DataFile + ".tmp";
             using (Mutex m = new Mutex(false, @"Local\TimePlanner.Data.Write"))
@@ -323,18 +374,26 @@ namespace TimePlanner.Core
                 {
                     try { held = m.WaitOne(1200); }
                     catch (AbandonedMutexException) { held = true; }
-                    if (!held) return false;
-                    DataContractJsonSerializer ser = new DataContractJsonSerializer(typeof(AppData));
+                    if (!held)
+                    {
+                        MarkWriteError("等待另一个 TimePlanner 实例写入数据超时");
+                        return false;
+                    }
                     using (FileStream fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
                     {
-                        ser.WriteObject(fs, snapshot);
+                        fs.Write(snapshot, 0, snapshot.Length);
                         fs.Flush();
                     }
                     if (File.Exists(DataFile))
                     {
                         // 覆盖前把当前这份留成 .bak：万一新写的内容有问题、或者文件被别的程序弄坏，
                         // 下次启动还能顺着 .bak 回到上一个可用状态。
-                        try { File.Copy(DataFile, DataFile + ".bak", true); } catch (Exception) { }
+                        bool preserveBackup;
+                        lock (_gate) { preserveBackup = _loadedFromBackup; }
+                        if (!preserveBackup)
+                        {
+                            try { File.Copy(DataFile, DataFile + ".bak", true); } catch (Exception) { }
+                        }
                         try { File.Replace(tmp, DataFile, null, true); }
                         catch (Exception)
                         {
@@ -358,6 +417,7 @@ namespace TimePlanner.Core
                     if (held) { try { m.ReleaseMutex(); } catch (Exception) { } }
                 }
             }
+            lock (_gate) { _loadedFromBackup = false; }
             ClearWriteError();
             Snapshot();
             return true;
@@ -406,7 +466,7 @@ namespace TimePlanner.Core
         /// <summary>修改数据 + 延后落盘 + 通知两端界面（不会阻塞界面线程）。</summary>
         public void Mutate(Action<AppData> fn)
         {
-            lock (_gate) { fn(_data); }
+            lock (_gate) { fn(_data); _changeVersion++; _dirty = true; }
             ScheduleSave();
             RaiseChanged();
         }
@@ -419,12 +479,36 @@ namespace TimePlanner.Core
 
         public void Reload()
         {
+            bool dirty;
+            long observedVersion;
+            lock (_gate)
+            {
+                dirty = _dirty;
+                observedVersion = _changeVersion;
+            }
+            if (dirty)
+            {
+                Flush();
+                lock (_gate)
+                {
+                    if (_dirty) return;
+                    observedVersion = _changeVersion;
+                }
+            }
+
             AppData fresh;
             try { fresh = File.Exists(DataFile) ? ReadFile(DataFile) : null; }
             catch (Exception) { return; }
             if (fresh == null) return;
             fresh.Normalize();
-            lock (_gate) { _data = fresh; _stamp = Stamp(); }
+            lock (_gate)
+            {
+                if (_dirty || _changeVersion != observedVersion) return;
+                _data = fresh;
+                _changeVersion++;
+                _stamp = Stamp();
+                _loadedFromBackup = false;
+            }
             RaiseChanged();
         }
 
@@ -577,6 +661,23 @@ namespace TimePlanner.Core
                 if (t == null) return;
                 t.Date = day.Date;
                 t.Sort = NextSort(d, day);
+            });
+        }
+
+        public void MoveManyTo(IEnumerable<string> ids, DateTime day)
+        {
+            HashSet<string> selected = new HashSet<string>(ids);
+            if (selected.Count == 0) return;
+            Mutate(delegate(AppData d)
+            {
+                int sort = NextSort(d, day);
+                for (int i = 0; i < d.Tasks.Count; i++)
+                {
+                    TaskItem task = d.Tasks[i];
+                    if (!selected.Contains(task.Id) || task.Done) continue;
+                    task.Date = day.Date;
+                    task.Sort = sort++;
+                }
             });
         }
 
