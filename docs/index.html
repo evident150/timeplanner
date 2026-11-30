@@ -85,7 +85,7 @@ label{display:block;font-size:12.5px;color:var(--dim);margin:12px 0 5px}
 .task:active{background:var(--card2);transform:scale(.985)}
 .task.p1{box-shadow:inset 3px 0 0 #5b8def}
 .task.p2{box-shadow:inset 3px 0 0 #d9a03f}
-.task.p3{box-shadow:inset 3px 0 0 var(--accent)}
+.task.p3{box-shadow:inset 5px 0 0 #e14b4b}
 .box{flex:0 0 21px;width:21px;height:21px;border-radius:50%;border:1.7px solid #4a5268;
   display:flex;align-items:center;justify-content:center;font-size:13px;color:#fff;
   transition:background .15s,border-color .15s,transform .15s}
@@ -101,6 +101,7 @@ label{display:block;font-size:12.5px;color:var(--dim);margin:12px 0 5px}
 .foot{text-align:center;color:var(--faint);font-size:11.5px;margin:22px 0 0;min-height:18px}
 .pill{font-size:12px;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:4px 10px;background:transparent}
 .pill.on{color:var(--accent);border-color:var(--accent);background:rgba(226,85,109,.13)}
+.fit-shell{--fit-bg:#111410;--fit-panel:#1c211d;--fit-panel2:#252b26;--fit-line:#343c35;--fit-text:#f2f4ee;--fit-muted:#9ba59b;--fit-lime:#c9f36a;--fit-orange:#ff9c65;color:var(--fit-text);background:var(--fit-bg);min-height:100dvh;padding-bottom:calc(76px + env(safe-area-inset-bottom));font-size:14px;line-height:1.45}.fit-shell *{box-sizing:border-box}.fit-head{position:sticky;top:0;z-index:5;display:flex;justify-content:space-between;align-items:center;padding:12px 16px;background:#111410ed;border-bottom:1px solid var(--fit-line);backdrop-filter:blur(12px)}.fit-brand{font-weight:700}.fit-brand small{margin-left:8px;color:var(--fit-muted);font-size:10px;letter-spacing:0}.fit-content{width:min(100%,560px);margin:auto;padding:17px 16px}.fit-kicker,.fit-date{font-size:12px;color:var(--fit-muted)}.fit-title{font-size:23px;line-height:1.25;font-weight:750;margin:3px 0 5px}.fit-summary{display:flex;margin-top:16px;padding:12px;background:var(--fit-panel);border:1px solid var(--fit-line);border-radius:7px}.fit-metric{flex:1;padding-left:11px;border-right:1px solid var(--fit-line)}.fit-metric:first-child{padding-left:0}.fit-metric:last-child{border:0}.fit-metric strong{display:block;font-size:17px}.fit-metric span{font-size:10px;color:var(--fit-muted)}.fit-lime{color:var(--fit-lime)}.fit-orange{color:var(--fit-orange)}.fit-section{display:flex;justify-content:space-between;align-items:center;margin:20px 0 9px}.fit-section h2{margin:0;font-size:14px}.fit-exercise{padding:13px 0;border-top:1px solid var(--fit-line)}.fit-ex-title{font-weight:700}.fit-table-head,.fit-set{display:grid;grid-template-columns:34px 1fr 1fr 42px;align-items:center;gap:8px}.fit-table-head{padding:10px 4px 4px;color:var(--fit-muted);font-size:10px}.fit-set{padding:4px;min-height:42px}.fit-set input{height:36px;text-align:center;border-radius:5px;background:#242b22;border-color:#414b3e;font-size:14px;padding:5px}.fit-set button{height:38px;min-width:40px;padding:0;border-radius:5px;background:#21261f}.fit-set.done button{color:var(--fit-lime);border-color:#789a3c}.fit-actions{display:flex;justify-content:space-between;gap:8px;margin-top:8px}.fit-rest{margin-top:13px;padding:12px;background:#20251f;border:1px solid #394135;border-radius:7px}.fit-rest-clock{font-size:29px;font-variant-numeric:tabular-nums;font-weight:750;margin:7px 0}.fit-rest-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.fit-rest-actions button{min-height:40px;padding:7px 12px}.fit-rest-actions .primary{background:var(--fit-lime);border-color:var(--fit-lime);color:#182014}.fit-list-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:13px 2px;border-bottom:1px solid var(--fit-line)}.fit-list-item div{min-width:0}.fit-list-item small{display:block;margin-top:4px;color:var(--fit-muted)}.fit-bottom{position:fixed;z-index:30;bottom:0;left:0;right:0;display:grid;grid-template-columns:repeat(3,1fr);padding:8px 12px calc(8px + env(safe-area-inset-bottom));border-top:1px solid var(--fit-line);background:#111410f2;backdrop-filter:blur(12px)}.fit-bottom button{border:0;background:none;color:var(--fit-muted);padding:9px 4px}.fit-bottom button.on{color:var(--fit-lime)}.fit-empty{padding:20px 4px;color:var(--fit-muted);text-align:center}.fit-toast{padding:9px;color:var(--fit-lime);font-size:12px}.fit-shell button{touch-action:manipulation}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -114,7 +115,8 @@ label{display:block;font-size:12.5px;color:var(--dim);margin:12px 0 5px}
   var K = { cfg:'tp.cfg', sess:'tp.sess', ws:'tp.ws' };
   var S = { cfg:null, tok:'', rt:'', exp:0, uid:'', email:'', ws:null, tasks:[],
             err:'', note:'', addDate:'', view:'today', doneOpen:false, stale:false, draft:'',
-            loaded:false, timer:0 };
+            loaded:false, timer:0, app:'tasks', fitTab:'training', fitPlans:[], fitSessions:[], fitSession:null,
+            fitRest:90, fitRemaining:90, fitTick:0, fitBusy:false };
 
   function $(s, r){ return (r||document).querySelector(s); }
   function load(k){ try { return JSON.parse(localStorage.getItem(k)||'null'); } catch(e){ return null; } }
@@ -363,6 +365,7 @@ label{display:block;font-size:12.5px;color:var(--dim);margin:12px 0 5px}
     if (!S.cfg) return renderSetup();
     if (!S.tok) return renderLogin();
     if (!S.ws) return renderNoWs();
+    if (S.app === 'fitness') return renderFitness();
     renderList();
   }
 
@@ -562,12 +565,14 @@ label{display:block;font-size:12.5px;color:var(--dim);margin:12px 0 5px}
 
     h += '<div class="foot">' + (S.err ? '<span class="err">' + esc(S.err) + '</span>'
       : esc(S.note || '每 15 秒自动同步')) + '</div>';
+    h += '<nav class="fit-bottom"><button class="on" data-app="tasks">待办</button><button data-app="fitness">训练</button><button id="mobile-account">账号 · ' + esc(S.email.split('@')[0] || '我') + '</button></nav>';
     h += '</div>';
 
     view.innerHTML = h;
 
     $('#refresh').onclick = function(){ this.textContent = '…'; sync(false); };
     $('#logout').onclick = logout;
+    bindAppNav();
     $('#invite').onclick = function(){
       var code = S.ws.invite || '';
       if (navigator.clipboard && code) navigator.clipboard.writeText(code);
@@ -592,6 +597,36 @@ label{display:block;font-size:12.5px;color:var(--dim);margin:12px 0 5px}
       var f = dh.querySelector('.fold');
       if (f) f.textContent = S.doneOpen ? '▾' : '▸';
     };
+  }
+
+  function bindAppNav(){
+    var buttons=view.querySelectorAll('[data-app]');
+    for(var i=0;i<buttons.length;i++)buttons[i].onclick=function(){var next=this.getAttribute('data-app');if(S.app==='fitness'&&S.fitSession)fitPersist().catch(function(e){S.note='训练保存失败：'+e.message;});S.app=next;if(S.app==='fitness')loadFitness();else render();};
+    var account=$('#mobile-account');if(account)account.onclick=logout;
+    var back=$('#fitness-back');if(back)back.onclick=function(){if(S.fitSession)fitPersist().catch(function(e){S.note='训练保存失败：'+e.message;});S.app='tasks';render();};
+  }
+  function fitApi(path,opt){return req('/rest/v1/'+path,opt||{});}
+  function loadFitness(){S.app='fitness';S.fitBusy=true;renderFitness();return Promise.all([fitApi('fitness_plans?select=id,name,exercises,created_at&order=created_at.desc'),fitApi('fitness_sessions?select=id,plan_id,plan_name,started_at,ended_at,sets&order=started_at.desc&limit=40')]).then(function(data){S.fitPlans=data[0]||[];S.fitSessions=data[1]||[];S.fitBusy=false;renderFitness();}).catch(function(e){S.fitBusy=false;S.note=e.status===404?'请先在 Supabase SQL Editor 执行 TimePlanner/tools/fitness-schema.sql':'健身数据加载失败：'+e.message;renderFitness();});}
+  function fitSavePlan(name,exercises){return fitApi('fitness_plans',{method:'POST',body:{user_id:S.uid,name:name,exercises:exercises},headers:{Prefer:'return=representation'}}).then(loadFitness);}
+  function fitBegin(plan){var exercises=plan&&plan.exercises?plan.exercises:[{name:'新动作',sets:[{weight:'',reps:'',done:false},{weight:'',reps:'',done:false},{weight:'',reps:'',done:false}]}];S.fitSession={id:newId(),plan_id:plan?plan.id:null,plan_name:plan?plan.name:'自由训练',started_at:new Date().toISOString(),sets:JSON.parse(JSON.stringify(exercises))};S.fitTab='training';renderFitness();fitPersist().catch(function(e){S.note='训练保存失败：'+e.message;});}
+  function fitPersist(ended){if(!S.fitSession)return Promise.resolve();return fitApi('fitness_sessions?on_conflict=id',{method:'POST',body:{id:S.fitSession.id,user_id:S.uid,plan_id:S.fitSession.plan_id,plan_name:S.fitSession.plan_name,started_at:S.fitSession.started_at,ended_at:ended||null,sets:S.fitSession.sets},headers:{Prefer:'resolution=merge-duplicates,return=minimal'}});}
+  function fitFinish(){if(!S.fitSession)return;var ended=new Date().toISOString();fitPersist(ended).then(function(){S.fitSession=null;S.fitTab='records';loadFitness();}).catch(function(e){S.note='保存训练失败：'+e.message;renderFitness();});}
+  function fitRunTimer(){if(S.fitTick)clearInterval(S.fitTick);S.fitTick=setInterval(function(){if(S.fitRemaining>0){S.fitRemaining--;var el=$('#fit-clock');if(el)el.textContent=Math.floor(S.fitRemaining/60)+':'+pad(S.fitRemaining%60);}else{clearInterval(S.fitTick);S.fitTick=0;}},1000);}
+  function fitTabButton(tab,label){return '<button data-fit-tab="'+tab+'"'+(S.fitTab===tab?' class="on"':'')+'>'+label+'</button>';}
+  function renderFitness(){
+    view=$('#view');if(!view)return;var h='<main class="fit-shell"><header class="fit-head"><div class="fit-brand">训练记录<small>TRAINING LOG</small></div><button class="ghost" id="fitness-back">待办</button></header><div class="fit-content">';
+    if(S.fitTab==='training'){
+      var session=S.fitSession;h+='<div class="fit-kicker">'+(session?'训练进行中':'力量训练')+'</div><h1 class="fit-title">'+esc(session?session.plan_name:'开始训练')+'</h1><div class="fit-date">逐组记录重量与次数，训练数据同步到当前账号</div>';
+      if(session){var total=0,done=0;for(var x=0;x<session.sets.length;x++)for(var y=0;y<session.sets[x].sets.length;y++){total++;if(session.sets[x].sets[y].done)done++;}h+='<div class="fit-summary"><div class="fit-metric"><strong class="fit-lime">'+done+' / '+total+'</strong><span>已完成组</span></div><div class="fit-metric"><strong>'+session.sets.length+'</strong><span>训练动作</span></div><div class="fit-metric"><strong class="fit-orange">'+Math.floor((Date.now()-new Date(session.started_at).getTime())/60000)+' 分</strong><span>训练时长</span></div></div>';
+        for(var ei=0;ei<session.sets.length;ei++){var ex=session.sets[ei];h+='<section class="fit-exercise"><div class="fit-ex-title">'+esc(ex.name)+'</div><div class="fit-table-head"><span>组</span><span>重量 kg</span><span>次数</span><span></span></div>';for(var si=0;si<ex.sets.length;si++){var st=ex.sets[si];h+='<div class="fit-set'+(st.done?' done':'')+'"><span>'+(si+1)+'</span><input inputmode="decimal" type="number" min="0" step="0.5" aria-label="重量 kg" data-ex="'+ei+'" data-set="'+si+'" data-key="weight" value="'+esc(st.weight)+'"><input inputmode="numeric" type="number" min="1" aria-label="次数" data-ex="'+ei+'" data-set="'+si+'" data-key="reps" value="'+esc(st.reps)+'"><button data-complete="'+ei+','+si+'" aria-label="完成组">'+(st.done?'✓':'○')+'</button></div>';}h+='<div class="fit-actions"><button class="ghost" data-add-set="'+ei+'">＋ 添加一组</button></div></section>';}
+        h+='<section class="fit-rest"><div class="fit-date">组间休息</div><div class="fit-rest-clock" id="fit-clock">'+Math.floor(S.fitRemaining/60)+':'+pad(S.fitRemaining%60)+'</div><div class="fit-rest-actions"><button data-rest="-15">−15 秒</button><button class="primary" id="fit-timer">开始 / 重置</button><button data-rest="15">＋15 秒</button><button id="fit-skip">跳过</button></div></section><button class="primary" style="width:100%;margin-top:14px" id="fit-finish">结束并保存训练</button>';
+      }else{h+='<div class="fit-section"><h2>训练计划</h2><button class="primary" id="fit-new-plan">＋ 新建计划</button></div>';if(S.fitPlans.length){for(var pi=0;pi<S.fitPlans.length;pi++){var pl=S.fitPlans[pi];h+='<div class="fit-list-item"><div><strong>'+esc(pl.name)+'</strong><small>'+((pl.exercises||[]).length)+' 个动作</small></div><button data-start-plan="'+esc(pl.id)+'">开始</button></div>';}}else h+='<div class="fit-empty">还没有训练计划，创建一个或直接开始自由训练。</div>';h+='<button id="fit-free" style="width:100%;margin-top:12px">开始自由训练</button>';}
+    }else if(S.fitTab==='plans'){h+='<div class="fit-kicker">训练计划</div><h1 class="fit-title">我的计划</h1><button class="primary" style="width:100%;margin:12px 0" id="fit-new-plan">＋ 新建训练计划</button>';if(!S.fitPlans.length)h+='<div class="fit-empty">计划仅当前账号可见。</div>';for(var pj=0;pj<S.fitPlans.length;pj++){var pp=S.fitPlans[pj];h+='<div class="fit-list-item"><div><strong>'+esc(pp.name)+'</strong><small>'+((pp.exercises||[]).map(function(a){return esc(a.name);}).join(' · '))+'</small></div><button data-start-plan="'+esc(pp.id)+'">开始</button></div>';}}
+    else{h+='<div class="fit-kicker">训练历史</div><h1 class="fit-title">最近训练</h1>';if(!S.fitSessions.length)h+='<div class="fit-empty">保存的训练会显示在这里。</div>';for(var ri=0;ri<S.fitSessions.length;ri++){var rec=S.fitSessions[ri],when=new Date(rec.started_at);h+='<div class="fit-list-item"><div><strong>'+esc(rec.plan_name)+'</strong><small>'+when.toLocaleDateString('zh-CN')+' · '+when.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})+'</small></div><span>'+((rec.sets||[]).reduce(function(n,a){return n+(a.sets||[]).filter(function(q){return q.done;}).length;},0))+' 组</span></div>';}}
+    if(S.fitBusy)h+='<div class="fit-toast">正在同步健身数据…</div>';if(S.note)h+='<div class="fit-toast">'+esc(S.note)+'</div>';h+='</div><nav class="fit-bottom">'+fitTabButton('training','训练')+fitTabButton('plans','计划')+fitTabButton('records','记录')+'</nav></main>';view.innerHTML=h;bindAppNav();
+    var tabs=view.querySelectorAll('[data-fit-tab]');for(var ti=0;ti<tabs.length;ti++)tabs[ti].onclick=function(){S.fitTab=this.getAttribute('data-fit-tab');S.note='';renderFitness();};var newPlan=$('#fit-new-plan');if(newPlan)newPlan.onclick=function(){var name=prompt('训练计划名称');if(!name||!name.trim())return;var names=prompt('动作名称，用逗号分隔','杠铃卧推,上斜哑铃推举,坐姿划船');if(!names)return;var exercises=names.split(',').map(function(n){return{name:n.trim(),sets:[{weight:'',reps:'',done:false},{weight:'',reps:'',done:false},{weight:'',reps:'',done:false}]};}).filter(function(a){return a.name;});fitSavePlan(name.trim(),exercises).catch(function(e){S.note=e.message;renderFitness();});};var free=$('#fit-free');if(free)free.onclick=function(){fitBegin(null);};
+    var starts=view.querySelectorAll('[data-start-plan]');for(var sj=0;sj<starts.length;sj++)starts[sj].onclick=function(){var id=this.getAttribute('data-start-plan');for(var z=0;z<S.fitPlans.length;z++)if(S.fitPlans[z].id===id)fitBegin(S.fitPlans[z]);};var inputs=view.querySelectorAll('.fit-set input');for(var ii=0;ii<inputs.length;ii++)inputs[ii].onchange=function(){S.fitSession.sets[+this.getAttribute('data-ex')].sets[+this.getAttribute('data-set')][this.getAttribute('data-key')]=this.value;fitPersist().catch(function(e){S.note=e.message;});};
+    var complete=view.querySelectorAll('[data-complete]');for(var ci=0;ci<complete.length;ci++)complete[ci].onclick=function(){var v=this.getAttribute('data-complete').split(','),set=S.fitSession.sets[+v[0]].sets[+v[1]];set.done=!set.done;renderFitness();if(set.done){S.fitRemaining=90;fitRunTimer();}fitPersist().catch(function(e){S.note=e.message;});};var adds=view.querySelectorAll('[data-add-set]');for(var ai=0;ai<adds.length;ai++)adds[ai].onclick=function(){S.fitSession.sets[+this.getAttribute('data-add-set')].sets.push({weight:'',reps:'',done:false});renderFitness();};var rests=view.querySelectorAll('[data-rest]');for(var ri2=0;ri2<rests.length;ri2++)rests[ri2].onclick=function(){S.fitRemaining=Math.max(0,S.fitRemaining+ +this.getAttribute('data-rest'));var ce=$('#fit-clock');if(ce)ce.textContent=Math.floor(S.fitRemaining/60)+':'+pad(S.fitRemaining%60);};var timer=$('#fit-timer');if(timer)timer.onclick=function(){S.fitRemaining=90;fitRunTimer();};var skip=$('#fit-skip');if(skip)skip.onclick=function(){if(S.fitTick)clearInterval(S.fitTick);S.fitTick=0;S.fitRemaining=0;var ce=$('#fit-clock');if(ce)ce.textContent='0:00';};var finish=$('#fit-finish');if(finish)finish.onclick=fitFinish;
   }
 
   function onViewClick(e){
