@@ -364,6 +364,10 @@ label{display:block;font-size:12.5px;color:var(--dim);margin:12px 0 5px}
     if (!view) return;
     if (!S.cfg) return renderSetup();
     if (!S.tok) return renderLogin();
+    if (S.app === 'timelog') {
+      if (!$('#time-log')) renderTimeLog();
+      return;
+    }
     if (!S.ws) return renderNoWs();
     if (S.app === 'fitness') return renderFitness();
     renderList();
@@ -448,6 +452,10 @@ label{display:block;font-size:12.5px;color:var(--dim);margin:12px 0 5px}
       + '<div class="row" style="margin-top:14px"><button id="w-new" style="flex:1">新建</button></div>'
       + '</div></div>';
     $('#quit').onclick = logout;
+    var logs = document.createElement('button');
+    logs.textContent = '时间记录';
+    logs.onclick = function(){ S.app = 'timelog'; render(); };
+    $('#quit').parentNode.insertBefore(logs, $('#quit'));
     $('#w-join').onclick = function(){
       var c = $('#w-code').value.trim();
       if (!c) return showErr('#w-err','先填邀请码');
@@ -565,7 +573,7 @@ label{display:block;font-size:12.5px;color:var(--dim);margin:12px 0 5px}
 
     h += '<div class="foot">' + (S.err ? '<span class="err">' + esc(S.err) + '</span>'
       : esc(S.note || '每 15 秒自动同步')) + '</div>';
-    h += '<nav class="fit-bottom"><button class="on" data-app="tasks">待办</button><button data-app="fitness">训练</button><button id="mobile-account">账号 · ' + esc(S.email.split('@')[0] || '我') + '</button></nav>';
+    h += '<nav class="fit-bottom"><button class="on" data-app="tasks">待办</button><button data-app="fitness">训练</button><button data-app="timelog">时间记录</button></nav>';
     h += '</div>';
 
     view.innerHTML = h;
@@ -604,6 +612,203 @@ label{display:block;font-size:12.5px;color:var(--dim);margin:12px 0 5px}
     for(var i=0;i<buttons.length;i++)buttons[i].onclick=function(){var next=this.getAttribute('data-app');if(S.app==='fitness'&&S.fitSession)fitPersist().catch(function(e){S.note='训练保存失败：'+e.message;});S.app=next;if(S.app==='fitness')loadFitness();else render();};
     var account=$('#mobile-account');if(account)account.onclick=logout;
     var back=$('#fitness-back');if(back)back.onclick=function(){if(S.fitSession)fitPersist().catch(function(e){S.note='训练保存失败：'+e.message;});S.app='tasks';render();};
+  }
+  function renderTimeLog(){
+    view.innerHTML = '<main class="wrap" id="time-log"><div class="top"><h1>时间记录</h1><button data-app="tasks">返回待办</button></div>'
+      + '<form class="card" id="log-form"><label for="log-title">做了什么</label><input id="log-title" required maxlength="240">'
+      + '<label for="log-start">开始时间</label><input id="log-start" type="datetime-local" required>'
+      + '<label for="log-end">结束时间（可稍后补填）</label><input id="log-end" type="datetime-local">'
+      + '<label for="log-minutes">或填写时长（分钟）</label><input id="log-minutes" type="number" min="1" step="1" placeholder="例如：45">'
+      + '<div class="row" style="margin-top:12px;flex-wrap:wrap"><button class="primary">保存记录</button>'
+      + '<button type="button" id="log-next">接着上一条记</button></div></form>'
+      + '<div class="row"><input type="date" id="log-day" aria-label="查看日期"><button id="log-refresh">刷新</button></div>'
+      + '<p class="muted" id="log-status" role="status"></p><div id="log-entries"></div></main>';
+    bindAppNav();
+    var owner = S.uid, page = $('#time-log'), day = $('#log-day'), form = $('#log-form');
+    var title = $('#log-title'), start = $('#log-start'), end = $('#log-end'), minutes = $('#log-minutes');
+    var status = $('#log-status'), entries = $('#log-entries'), lastEnd = null, busy = false, generation = 0;
+    function localValue(date){
+      return ymd(date) + 'T' + pad(date.getHours()) + ':' + pad(date.getMinutes());
+    }
+    function active(){ return page.isConnected && owner === S.uid; }
+    function durationText(begin, finish){
+      var total = Math.floor((finish - begin) / 60000), hours = Math.floor(total / 60);
+      return total ? (hours ? hours + ' 小时 ' : '') + (total % 60 ? total % 60 + ' 分钟' : '') : '不足 1 分钟';
+    }
+    function bindPreview(beginValue, timeInput, durationInput, container){
+      var preview = document.createElement('div');
+      preview.className = 'muted';
+      container.append(preview);
+      container.addEventListener('input', function(){
+        var begin = beginValue();
+        try {
+          var finish = resolveEnd(begin, timeInput, durationInput);
+          preview.textContent = finish ? '结束 ' + localValue(finish).replace('T',' ') + ' · ' + durationText(begin, finish) : '';
+        } catch (error) { preview.textContent = ''; }
+      });
+    }
+    function addRating(line, row){
+      var picker = document.createElement('details'), toggle = document.createElement('summary'), choices = document.createElement('div');
+      choices.className = 'row';
+      choices.style.flexWrap = 'wrap';
+      picker.append(toggle, choices);
+      line.append(picker);
+      function draw(){
+        toggle.textContent = '质量 · ' + (row.quality || 0) + ' 星';
+        Array.from(choices.children).forEach(function(button, score){
+          button.textContent = score > 0 && score <= row.quality ? '★' : '☆';
+        });
+      }
+      for (let score = 0; score <= 5; score++){
+        var button = document.createElement('button');
+        button.textContent = '☆';
+        button.style.minWidth = '40px';
+        button.title = score ? score + ' 星' : '0 星（清除评分）';
+        button.setAttribute('aria-label', button.title);
+        button.onclick = function(){
+          picker.open = false;
+          if (score === (row.quality || 0)) return;
+          Array.from(choices.children).forEach(function(option){ option.disabled = true; });
+          status.textContent = '正在保存评分…';
+          fitApi('time_logs?id=eq.' + encodeURIComponent(row.id) + '&ended_at=not.is.null', {
+            method:'PATCH', body:{quality:score || null}, headers:{Prefer:'return=representation'}
+          }).then(function(updated){
+            if (!picker.isConnected || !active()) return;
+            if (!updated.length) { status.textContent = '找不到可评分的记录，请刷新。'; return; }
+            row.quality = updated[0].quality;
+            draw();
+            status.textContent = '评分已同步';
+          }).catch(function(error){
+            if (picker.isConnected && active()) status.textContent = /quality/.test(error.message) && /schema cache|does not exist/.test(error.message)
+              ? '云端还未开通评分，请运行新版 time-log-schema.sql。' : error.message;
+          }).then(function(){ Array.from(choices.children).forEach(function(option){ option.disabled = false; }); });
+        };
+        choices.append(button);
+      }
+      draw();
+    }
+    function resolveEnd(begin, timeInput, durationInput){
+      if (timeInput.value && durationInput.value) throw new Error('结束时间和时长只填一项。');
+      if (!durationInput.validity.valid) throw new Error('时长须为正整数分钟。');
+      var finish = timeInput.value ? new Date(timeInput.value) :
+        durationInput.value ? new Date(begin.getTime() + Number(durationInput.value) * 60000) : null;
+      if (finish && !(finish > begin)) throw new Error('结束时间须晚于开始。');
+      return finish;
+    }
+    function reload(){
+      var serial = ++generation;
+      if (!day.value) return;
+      var from = new Date(day.value + 'T00:00'), until = new Date(from.getTime());
+      until.setDate(until.getDate() + 1);
+      lastEnd = null;
+      entries.replaceChildren();
+      status.textContent = '正在同步…';
+      var query = '?started_at=lt.' + encodeURIComponent(until.toISOString())
+        + '&or=(ended_at.is.null,ended_at.gt.' + encodeURIComponent(from.toISOString()) + ')&order=started_at.asc,id.asc';
+      return fitApi('time_logs' + query).then(function(rows){
+        if (!active() || serial !== generation) return;
+        var records = rows.map(function(row){
+          return {row:row, begin:new Date(row.started_at), finish:row.ended_at ? new Date(row.ended_at) : null,
+            item:document.createElement('article'), children:document.createElement('div')};
+        });
+        records.forEach(function(record){
+          var row = record.row, item = record.item, begin = record.begin, finish = record.finish;
+          var heading = document.createElement('strong'), time = document.createElement('div'), line = document.createElement('div');
+          item.className = 'card';
+          heading.textContent = row.title;
+          time.className = 'muted';
+          time.textContent = localValue(begin).replace('T',' ') + ' → ' + (finish ? localValue(finish).replace('T',' ') + ' · ' + durationText(begin, finish) : '进行中');
+          line.className = 'row';
+          line.style.flexWrap = 'wrap';
+          line.append(time);
+          item.append(heading, line, record.children);
+          var parent = null;
+          if (finish) records.forEach(function(candidate){
+            if (!candidate.finish || candidate.begin > begin || candidate.finish < finish ||
+                (+candidate.begin === +begin && +candidate.finish === +finish)) return;
+            if (!parent || candidate.finish - candidate.begin < parent.finish - parent.begin) parent = candidate;
+          });
+          if (parent) {
+            parent.children.style.paddingLeft = '8px';
+            parent.children.append(item);
+          } else entries.append(item);
+          if (finish) {
+            addRating(line, row);
+            if (!lastEnd || finish > lastEnd) lastEnd = finish;
+            return;
+          }
+          var finishInput = document.createElement('input'), duration = document.createElement('input'), saveFinish = document.createElement('button');
+          finishInput.type = 'datetime-local';
+          finishInput.setAttribute('aria-label', '结束时间');
+          duration.type = 'number';
+          duration.min = '1';
+          duration.step = '1';
+          duration.placeholder = '或填时长（分钟）';
+          duration.setAttribute('aria-label', '时长（分钟）');
+          saveFinish.textContent = '保存结束时间';
+          item.append(finishInput, duration, saveFinish);
+          bindPreview(function(){ return begin; }, finishInput, duration, item);
+          saveFinish.onclick = function(){
+            var value;
+            try { value = resolveEnd(begin, finishInput, duration); }
+            catch (error) { status.textContent = error.message; return; }
+            if (!value) { status.textContent = '请选择结束时间或填写时长。'; return; }
+            finishInput.disabled = duration.disabled = saveFinish.disabled = true;
+            status.textContent = '正在保存结束时间…';
+            fitApi('time_logs?id=eq.' + encodeURIComponent(row.id) + '&ended_at=is.null', {
+              method:'PATCH', body:{ended_at:value.toISOString()}, headers:{Prefer:'return=representation'}
+            }).then(function(updated){
+              if (!active() || serial !== generation) return;
+              return reload().then(function(){
+                if (active() && generation === serial + 1 && !updated.length) status.textContent = '这条记录可能已在另一台设备结束，列表已刷新。';
+              });
+            }).catch(function(error){
+              if (active() && serial === generation) status.textContent = error.message;
+            }).then(function(){ finishInput.disabled = duration.disabled = saveFinish.disabled = false; });
+          };
+        });
+        status.textContent = rows.length ? '已同步' : '这天还没有记录。';
+      }).catch(function(error){
+        if (active() && serial === generation) status.textContent = error.status === 404 ? '时间记录云端表尚未开通。' : error.message;
+      });
+    }
+    day.value = ymd(new Date());
+    start.value = localValue(new Date());
+    bindPreview(function(){ return new Date(start.value); }, end, minutes, form);
+    day.onchange = function(){
+      if (day.value && !title.value && !end.value && !minutes.value) start.value = day.value + 'T' + clock();
+      reload();
+    };
+    $('#log-refresh').onclick = reload;
+    $('#log-next').onclick = function(){
+      if (busy) return;
+      if (!lastEnd) { status.textContent = '这天还没有可接续的记录。'; return; }
+      start.value = localValue(lastEnd); end.value = minutes.value = ''; title.focus();
+    };
+    form.onsubmit = function(event){
+      event.preventDefault();
+      if (busy) return;
+      var from = new Date(start.value), until, name = title.value.trim();
+      if (!name || !Number.isFinite(from.getTime())) { status.textContent = '请填写事项和开始时间。'; return; }
+      try { until = resolveEnd(from, end, minutes); }
+      catch (error) { status.textContent = error.message; return; }
+      busy = true;
+      var controls = Array.from(form.elements);
+      controls.forEach(function(control){ control.disabled = true; });
+      status.textContent = '正在保存…';
+      fitApi('time_logs', {method:'POST',body:{title:name,started_at:from.toISOString(),ended_at:until ? until.toISOString() : null}})
+        .then(function(){
+          if (!active()) return;
+          day.value = ymd(from); title.value = ''; start.value = localValue(until || new Date()); end.value = minutes.value = '';
+          return reload();
+        }).catch(function(error){
+          if (!active()) return;
+          status.textContent = error.body && error.body.code === '23502' && /ended_at/.test(error.message)
+            ? '云端还不允许结束时间留空。请重新运行新版 time-log-schema.sql，再保存。' : error.message;
+        })
+        .then(function(){ busy = false; controls.forEach(function(control){ control.disabled = false; }); });
+    };
+    reload();
   }
   function fitApi(path,opt){return req('/rest/v1/'+path,opt||{});}
   function loadFitness(){S.app='fitness';S.fitBusy=true;renderFitness();return Promise.all([fitApi('fitness_plans?select=id,name,exercises,created_at&order=created_at.desc'),fitApi('fitness_sessions?select=id,plan_id,plan_name,started_at,ended_at,sets&order=started_at.desc&limit=40')]).then(function(data){S.fitPlans=data[0]||[];S.fitSessions=data[1]||[];S.fitBusy=false;renderFitness();}).catch(function(e){S.fitBusy=false;S.note=e.status===404?'请先在 Supabase SQL Editor 执行 TimePlanner/tools/fitness-schema.sql':'健身数据加载失败：'+e.message;renderFitness();});}
