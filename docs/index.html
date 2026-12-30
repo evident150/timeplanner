@@ -621,12 +621,52 @@ label{display:block;font-size:12.5px;color:var(--dim);margin:12px 0 5px}
       + '<label for="log-minutes">或填写时长（分钟）</label><input id="log-minutes" type="number" min="1" step="1" placeholder="例如：45">'
       + '<div class="row" style="margin-top:12px;flex-wrap:wrap"><button class="primary">保存记录</button>'
       + '<button type="button" id="log-next">接着上一条记</button></div></form>'
-      + '<div class="row"><input type="date" id="log-day" aria-label="查看日期"><button id="log-refresh">刷新</button></div>'
+      + '<div class="row" style="align-items:flex-start"><details id="log-calendar" style="min-width:0"><summary id="log-date-label"></summary>'
+      + '<div class="card"><div class="row"><button type="button" id="log-prev-month" aria-label="上个月">‹</button>'
+      + '<strong id="log-month"></strong><button type="button" id="log-next-month" aria-label="下个月">›</button></div>'
+      + '<div id="log-dates" style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-top:8px;text-align:center"></div>'
+      + '</div></details><input type="hidden" id="log-day"><button style="flex-shrink:0" id="log-refresh">刷新</button></div>'
       + '<p class="muted" id="log-status" role="status"></p><div id="log-entries"></div></main>';
     bindAppNav();
     var owner = S.uid, page = $('#time-log'), day = $('#log-day'), form = $('#log-form');
     var title = $('#log-title'), start = $('#log-start'), end = $('#log-end'), minutes = $('#log-minutes');
     var status = $('#log-status'), entries = $('#log-entries'), lastEnd = null, busy = false, generation = 0;
+    var calendar = $('#log-calendar'), dateLabel = $('#log-date-label'), dates = $('#log-dates'), month;
+    function drawCalendar(){
+      var year = month.getFullYear(), index = month.getMonth();
+      $('#log-month').textContent = year + ' 年 ' + (index + 1) + ' 月';
+      dates.replaceChildren();
+      ['一','二','三','四','五','六','日'].forEach(function(name){
+        var caption = document.createElement('span');
+        caption.textContent = name;
+        dates.append(caption);
+      });
+      for (var blank = 0; blank < (month.getDay() + 6) % 7; blank++) dates.append(document.createElement('span'));
+      for (let date = 1; date <= new Date(year, index + 1, 0).getDate(); date++){
+        var button = document.createElement('button');
+        let value = ymd(new Date(year, index, date));
+        button.type = 'button';
+        button.textContent = date;
+        button.style.padding = '8px 4px';
+        if (value === day.value) {
+          button.className = 'primary';
+          button.setAttribute('aria-current', 'date');
+        }
+        button.onclick = function(){
+          day.value = value;
+          calendar.open = false;
+          day.onchange();
+        };
+        dates.append(button);
+      }
+    }
+    dateLabel.onclick = function(){
+      if (calendar.open) return;
+      month = new Date(day.value.slice(0,7) + '-01T00:00');
+      drawCalendar();
+    };
+    $('#log-prev-month').onclick = function(){ month.setMonth(month.getMonth() - 1); drawCalendar(); };
+    $('#log-next-month').onclick = function(){ month.setMonth(month.getMonth() + 1); drawCalendar(); };
     function localValue(date){
       return ymd(date) + 'T' + pad(date.getHours()) + ':' + pad(date.getMinutes());
     }
@@ -698,6 +738,7 @@ label{display:block;font-size:12.5px;color:var(--dim);margin:12px 0 5px}
     function reload(){
       var serial = ++generation;
       if (!day.value) return;
+      dateLabel.textContent = day.value;
       var from = new Date(day.value + 'T00:00'), until = new Date(from.getTime());
       until.setDate(until.getDate() + 1);
       lastEnd = null;
