@@ -626,11 +626,19 @@ label{display:block;font-size:12.5px;color:var(--dim);margin:12px 0 5px}
       + '<strong id="log-month"></strong><button type="button" id="log-next-month" aria-label="下个月">›</button></div>'
       + '<div id="log-dates" style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-top:8px;text-align:center"></div>'
       + '</div></details><input type="hidden" id="log-day"><button style="flex-shrink:0" id="log-refresh">刷新</button></div>'
+      + '<button type="button" id="log-merge" aria-pressed="false" style="margin-top:8px">合并同名项</button>'
       + '<p class="muted" id="log-status" role="status"></p><div id="log-entries"></div></main>';
     bindAppNav();
     var owner = S.uid, page = $('#time-log'), day = $('#log-day'), form = $('#log-form');
     var title = $('#log-title'), start = $('#log-start'), end = $('#log-end'), minutes = $('#log-minutes');
     var status = $('#log-status'), entries = $('#log-entries'), lastEnd = null, busy = false, generation = 0;
+    var merge = $('#log-merge'), mergeNames = false;
+    merge.onclick = function(){
+      mergeNames = !mergeNames;
+      merge.textContent = mergeNames ? '取消合并同名项' : '合并同名项';
+      merge.setAttribute('aria-pressed', String(mergeNames));
+      reload();
+    };
     var calendar = $('#log-calendar'), dateLabel = $('#log-date-label'), dates = $('#log-dates'), month;
     function drawCalendar(){
       var year = month.getFullYear(), index = month.getMonth();
@@ -752,27 +760,70 @@ label{display:block;font-size:12.5px;color:var(--dim);margin:12px 0 5px}
           return {row:row, begin:new Date(row.started_at), finish:row.ended_at ? new Date(row.ended_at) : null,
             item:document.createElement('article'), children:document.createElement('div')};
         });
+        var groupsByContainer = new Map();
         records.forEach(function(record){
           var row = record.row, item = record.item, begin = record.begin, finish = record.finish;
           var heading = document.createElement('strong'), time = document.createElement('div'), line = document.createElement('div');
           item.className = 'card';
           heading.textContent = row.title;
+          var rename = document.createElement('button');
+          rename.type = 'button';
+          rename.textContent = '改名';
+          rename.onclick = function(){
+            var value = window.prompt('修改做了什么', row.title);
+            if (value === null || value.trim() === row.title) return;
+            value = value.trim();
+            if (!value || value.length > 240) { status.textContent = '事项名称须为 1–240 个字符。'; return; }
+            rename.disabled = true;
+            fitApi('time_logs?id=eq.' + encodeURIComponent(row.id), {
+              method:'PATCH', body:{title:value}, headers:{Prefer:'return=representation'}
+            }).then(function(updated){
+              if (!active() || serial !== generation) return;
+              if (!updated.length) throw new Error('找不到这条记录，请刷新。');
+              return reload();
+            }).catch(function(error){
+              if (active() && serial === generation) status.textContent = /permission denied/i.test(error.message)
+                ? '云端尚未开通改名权限，请运行新版 time-log-schema.sql。' : error.message;
+            }).then(function(){ rename.disabled = false; });
+          };
           time.className = 'muted';
           time.textContent = localValue(begin).replace('T',' ') + ' → ' + (finish ? localValue(finish).replace('T',' ') + ' · ' + durationText(begin, finish) : '进行中');
           line.className = 'row';
           line.style.flexWrap = 'wrap';
           line.append(time);
-          item.append(heading, line, record.children);
+          var header = document.createElement('div');
+          header.className = 'row';
+          header.style.justifyContent = 'space-between';
+          header.append(heading, rename);
+          item.append(header, line, record.children);
           var parent = null;
           if (finish) records.forEach(function(candidate){
             if (!candidate.finish || candidate.begin > begin || candidate.finish < finish ||
                 (+candidate.begin === +begin && +candidate.finish === +finish)) return;
             if (!parent || candidate.finish - candidate.begin < parent.finish - parent.begin) parent = candidate;
           });
-          if (parent) {
-            parent.children.style.paddingLeft = '8px';
-            parent.children.append(item);
-          } else entries.append(item);
+          var container = parent ? parent.children : entries;
+          if (parent) container.style.paddingLeft = '8px';
+          if (mergeNames) {
+            if (!groupsByContainer.has(container)) groupsByContainer.set(container, new Map());
+            var groups = groupsByContainer.get(container), group = groups.get(row.title);
+            if (!group) {
+              groups.set(row.title, {first:item, count:1});
+              container.append(item);
+            } else {
+              if (!group.panel) {
+                group.panel = document.createElement('details');
+                group.panel.className = 'card';
+                group.panel.open = true;
+                group.caption = document.createElement('summary');
+                group.first.before(group.panel);
+                group.panel.append(group.caption, group.first);
+              }
+              group.count++;
+              group.caption.textContent = row.title + ' · ' + group.count + ' 条';
+              group.panel.append(item);
+            }
+          } else container.append(item);
           if (finish) {
             addRating(line, row);
             if (!lastEnd || finish > lastEnd) lastEnd = finish;
